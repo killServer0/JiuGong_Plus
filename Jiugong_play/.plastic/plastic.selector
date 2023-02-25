@@ -1,0 +1,4 @@
+repository "Jiugong_play@killstever@cloud.cn"
+  path "/"
+    br "/main"
+    co "/main"
