@@ -8,6 +8,11 @@
     "node": ">=20"
   },
   "packageManager": "pnpm@11.5.0",
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  },
   "scripts": {
     "build": "pnpm -r build",
     "test": "pnpm -r test",
