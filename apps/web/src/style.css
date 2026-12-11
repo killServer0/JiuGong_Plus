@@ -1,0 +1,342 @@
+/* 九宫 Plus · Web 样式
+ *
+ * 设计要点：
+ *   - 棋盘用 CSS Grid，9 列 × 9 行
+ *   - 9 个子宫用「透明格子 + 边框」的方式画成 3×3 的宫
+ *   - 落子标记用 ✕ / ○，字形清晰、对比明确
+ */
+
+:root {
+  --jg-bg: #f4f1ea;
+  --jg-surface: #fffdf8;
+  --jg-ink: #23201c;
+  --jg-muted: #7a736a;
+  --jg-line: #3a342d;
+  --jg-line-soft: #b9b1a4;
+  --jg-a: #1f6f4a;
+  --jg-b: #a03c2f;
+  --jg-forced: #e8b93c;
+  --jg-select: #3d7eb8;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--jg-bg);
+  color: var(--jg-ink);
+  font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
+  line-height: 1.7;
+}
+
+.jg-app {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 24px 16px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  align-items: center;
+}
+
+/* ---------- 页头 ---------- */
+.jg-header {
+  width: 100%;
+  padding: 0 4px;
+}
+
+.jg-title {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  padding-left: 0;
+}
+
+.jg-subtitle {
+  margin: 2px 0 0;
+  color: var(--jg-muted);
+  font-size: 13px;
+}
+
+/* ---------- 状态条 ---------- */
+.jg-status {
+  width: 100%;
+  padding: 10px 16px;
+  background: var(--jg-surface);
+  border: 1px solid var(--jg-line-soft);
+  border-radius: 10px;
+  font-size: 15px;
+  font-weight: 600;
+  text-align: center;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ---------- 棋盘 ----------
+ *
+ * 结构：外层 3×3 放 9 个子宫，内层每个宫 3×3 放 9 个格子。
+ *
+ * 不用 grid-area 跨列：那会让 9 列的网格被隐式扩展成 12+ 列，
+ * 撑破容器并让右侧留白。嵌套网格天然对齐，不会重叠。
+ */
+.jg-board {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+  width: min(92vw, 620px);
+  aspect-ratio: 1 / 1;
+  background: var(--jg-surface);
+  /* 底部多留一点：最下排宫的编号标签要伸到棋盘外侧 */
+  padding: 12px 12px 26px;
+  border-radius: 12px;
+  border: 2px solid var(--jg-line);
+  /* 宫之间的间隙要容得下编号标签，避免压到相邻宫的格子 */
+  gap: 14px;
+}
+
+.jg-sub {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+  position: relative;
+  border: 1px dashed var(--jg-line-soft);
+  border-radius: 4px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.jg-sub--a {
+  background: color-mix(in srgb, var(--jg-a) 14%, transparent);
+  border-color: var(--jg-a);
+  border-style: solid;
+}
+
+.jg-sub--b {
+  background: color-mix(in srgb, var(--jg-b) 14%, transparent);
+  border-color: var(--jg-b);
+  border-style: solid;
+}
+
+.jg-sub--draw {
+  background: color-mix(in srgb, var(--jg-muted) 12%, transparent);
+  border-color: var(--jg-muted);
+  border-style: solid;
+}
+
+.jg-sub--forced {
+  outline: 3px solid var(--jg-forced);
+  outline-offset: -3px;
+}
+
+.jg-sub--selectable {
+  outline: 3px solid var(--jg-select);
+  outline-offset: -3px;
+  cursor: pointer;
+}
+
+/* 宫号标签：放在宫的**左下角外侧**。
+ *
+ * 为什么放外面：宫内 9 个格子铺满，放里面必然压住某个格子的棋子标记。
+ * 为什么放下方：宫之间有 gap，标签放进 gap 里就不会压到相邻宫的格子；
+ * 最下排宫的标签会伸到棋盘外，所以棋盘底部留了 padding。
+ */
+.jg-sub-label {
+  position: absolute;
+  bottom: -12px;
+  left: 2px;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--jg-muted);
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+  background: var(--jg-surface);
+  padding: 1px 3px;
+  border-radius: 3px;
+  z-index: 2;
+}
+
+.jg-sub--a .jg-sub-label {
+  color: var(--jg-a);
+  background: color-mix(in srgb, var(--jg-a) 14%, var(--jg-surface));
+}
+
+.jg-sub--b .jg-sub-label {
+  color: var(--jg-b);
+  background: color-mix(in srgb, var(--jg-b) 14%, var(--jg-surface));
+}
+
+.jg-cell {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font: inherit;
+  position: relative;
+}
+
+/* 格线：画在每个格的**上边与左边**，相邻格共享同一条线，形成完整 3×3 网格。
+ *
+ * 不用 nth-child 判断列 —— 宫标签 span 是宫的第一个子元素，会让 nth-child 计数偏移。
+ * 改用 data-cell 属性精确选择。
+ */
+.jg-cell::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(to right, var(--jg-line-soft) 1px, transparent 1px) no-repeat left top / 1px 100%,
+    linear-gradient(to bottom, var(--jg-line-soft) 1px, transparent 1px) no-repeat left top / 100% 1px;
+  opacity: 0.6;
+}
+
+/* 宫内第 1 列（格 1/4/7）：左边线加粗 —— 宫边界 */
+.jg-cell[data-cell='1']::before,
+.jg-cell[data-cell='4']::before,
+.jg-cell[data-cell='7']::before {
+  background:
+    linear-gradient(to right, var(--jg-line) 2px, transparent 2px) no-repeat left top / 2px 100%,
+    linear-gradient(to bottom, var(--jg-line-soft) 1px, transparent 1px) no-repeat left top / 100% 1px;
+}
+
+/* 宫内第 1 行（格 7/8/9）：上边线加粗 —— 宫边界 */
+.jg-cell[data-cell='7']::before,
+.jg-cell[data-cell='8']::before,
+.jg-cell[data-cell='9']::before {
+  background:
+    linear-gradient(to right, var(--jg-line-soft) 1px, transparent 1px) no-repeat left top / 1px 100%,
+    linear-gradient(to bottom, var(--jg-line) 2px, transparent 2px) no-repeat left top / 100% 2px;
+}
+
+/* 左上角格：两条边都加粗 */
+.jg-cell[data-cell='7']::before {
+  background:
+    linear-gradient(to right, var(--jg-line) 2px, transparent 2px) no-repeat left top / 2px 100%,
+    linear-gradient(to bottom, var(--jg-line) 2px, transparent 2px) no-repeat left top / 100% 2px;
+}
+
+.jg-cell--forced {
+  background: color-mix(in srgb, var(--jg-forced) 26%, transparent);
+}
+
+.jg-cell--selectable {
+  background: color-mix(in srgb, var(--jg-select) 22%, transparent);
+}
+
+.jg-cell:disabled {
+  cursor: default;
+}
+
+.jg-mark {
+  font-size: clamp(20px, 5.2vmin, 34px);
+  line-height: 1;
+  font-weight: 700;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.jg-cell--a .jg-mark {
+  color: var(--jg-a);
+}
+
+.jg-cell--b .jg-mark {
+  color: var(--jg-b);
+}
+
+/* ---------- 走子记录 ---------- */
+.jg-log {
+  width: 100%;
+  margin: 0;
+  padding: 12px 12px 12px 32px;
+  background: var(--jg-surface);
+  border: 1px solid var(--jg-line-soft);
+  border-radius: 10px;
+  font-size: 13px;
+  max-height: 280px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--jg-muted);
+}
+
+.jg-log:empty {
+  display: none;
+}
+
+.jg-log-item {
+  margin: 2px 0;
+  /* 每行完整可见，不被裁切 */
+  line-height: 1.5;
+  padding-bottom: 1px;
+}
+
+/* 空态提示 */
+.jg-log-empty {
+  width: 100%;
+  margin: 0;
+  padding: 10px 16px;
+  background: var(--jg-surface);
+  border: 1px dashed var(--jg-line-soft);
+  border-radius: 10px;
+  font-size: 13px;
+  color: var(--jg-muted);
+  text-align: center;
+}
+
+.jg-log-item--capture {
+  color: var(--jg-a);
+  font-weight: 600;
+}
+
+.jg-log-item--win {
+  color: var(--jg-ink);
+  font-weight: 700;
+}
+
+.jg-log-item--designate {
+  color: var(--jg-select);
+}
+
+.jg-log-item--draw {
+  color: var(--jg-muted);
+  font-style: italic;
+}
+
+/* ---------- 控件 ---------- */
+.jg-controls {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+button.jg-btn {
+  appearance: none;
+  padding: 8px 20px;
+  border-radius: 8px;
+  border: 1px solid var(--jg-line);
+  background: var(--jg-surface);
+  color: var(--jg-ink);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+button.jg-btn:hover {
+  background: #f0ece2;
+}
+
+button.jg-btn:focus-visible {
+  outline: 3px solid var(--jg-select);
+  outline-offset: 2px;
+}

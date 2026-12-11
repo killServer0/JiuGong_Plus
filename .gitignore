@@ -80,3 +80,12 @@ build/
 out/
 *.local
 .DS_Store.local
+
+# ===== Playwright =====
+# 测试结果与 trace（临时产物，不入库）
+test-results/
+playwright-report/
+blob-report/
+.playwright/
+# 验收截图：入库，作为交差证据
+!apps/web/screenshots/
