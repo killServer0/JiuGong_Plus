@@ -62,3 +62,21 @@ __pycache__/
 .pytest_cache/
 .venv/
 venv/
+
+# ===== Node / pnpm（TypeScript 内核）=====
+node_modules/
+.pnpm-store/
+.pnpm-debug.log*
+pnpm-debug.log*
+npm-debug.log*
+yarn-error.log*
+.npm/
+.eslintcache
+*.tsbuildinfo
+
+# ===== 构建产物 =====
+dist/
+build/
+out/
+*.local
+.DS_Store.local
