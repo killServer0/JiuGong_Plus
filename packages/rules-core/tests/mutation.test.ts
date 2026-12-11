@@ -19,7 +19,15 @@ import { join, resolve } from 'node:path';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const ENGINE = join(ROOT, 'src', 'engine.ts');
-const ORIGINAL = readFileSync(ENGINE, 'utf8');
+
+/**
+ * 统一行尾为 LF 后再做字符串匹配。
+ *
+ * 否则在 Windows 检出（CRLF）时，多行 find 串匹配不到，
+ * 注入的缺陷实际没有应用，测试"通过"纯属假象 —— 变异存活。
+ */
+const toLF = (s: string): string => s.replace(/\r\n/g, '\n');
+const ORIGINAL = toLF(readFileSync(ENGINE, 'utf8'));
 
 /** 每个变异：名字、原文、替换文、预期失败的测试关键词 */
 interface Mutation {

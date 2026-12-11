@@ -21,8 +21,16 @@ const APP = resolve(import.meta.dirname, '..', '..', 'src');
 const VIEW = join(APP, 'view.ts');
 const CSS = join(APP, 'style.css');
 
-const ORIGINAL_VIEW = readFileSync(VIEW, 'utf8');
-const ORIGINAL_CSS = readFileSync(CSS, 'utf8');
+/**
+ * 统一行尾为 LF 后再做字符串匹配。
+ *
+ * Windows 检出时文本是 CRLF，多行 find 串匹配不到，
+ * 注入的 bug 实际没有应用，检查"通过"纯属假象。
+ */
+const toLF = (s: string): string => s.replace(/\r\n/g, '\n');
+
+const ORIGINAL_VIEW = toLF(readFileSync(VIEW, 'utf8'));
+const ORIGINAL_CSS = toLF(readFileSync(CSS, 'utf8'));
 
 /** 注入 bug → 跑检查 → 期望报错 → 还原 */
 async function expectCaught(
