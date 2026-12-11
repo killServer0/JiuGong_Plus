@@ -53,18 +53,16 @@ Board numbering (sub-boards and cells use the SAME layout)
 The rules are not just prose — `docs/tests/` contains a reference implementation proving every rule translates into executable code without ambiguity:
 
 ```bash
-python docs/tests/test_rules_engine.py
+pnpm test:rules      # 33 scenarios, one per rule clause (R1–R7)
+pnpm test:mutation   # 8 mutations, proving the scenarios can catch defects
+pnpm test:diff       # cross-language diff: TS core vs independent Python impl
 ```
-
-Seven scenarios: opening ban, forced play, dead-board redirection (3 branches), capture & seal, capture-count endgame, board-level line win, and a routing chain.
 
 **Test effectiveness is guaranteed by mutation testing:**
 
-```bash
-python docs/tests/test_rules_mutation.py
-```
+It injects eight defects one at a time (e.g. "attribute dead-board routing to the player to move" = degrade to standard UTT) and confirms each one makes the corresponding scenario fail. All-green does not mean the tests work — only tests that can catch defects are real tests.
 
-It injects seven defects one at a time (e.g. "attribute dead-board routing to the player to move" = degrade to standard UTT) and confirms each one makes the corresponding scenario fail. All-green does not mean the tests work — only tests that can catch defects are real tests.
+This method caught **two real defects** in this project: a self-fulfilling Python test suite (passing even after the implementation changed), and a lost permission check during the TypeScript port (`state.chooser !== player` had become dead code).
 
 ## Project layout
 
@@ -72,13 +70,22 @@ It injects seven defects one at a time (e.g. "attribute dead-board routing to th
 JiuGong_Plus/
 ├── README.md                  ← Chinese version
 ├── README.en.md               ← this file
+├── AGENTS.md                  ← development conventions
 ├── LICENSE                    ← GPL-2.0
 ├── docs/
 │   ├── RULES.md               ← rule book v1.0 (authoritative)
-│   └── tests/
-│       ├── test_rules_engine.py       ← reference implementation + scenarios
-│       └── test_rules_mutation.py     ← mutation tests
-└── Jiugong_play/              ← Unity project (currently an empty template)
+│   ├── decisions-tech-stack.md← tech stack decision
+│   └── tests/                 ← Python reference implementation (earlier)
+├── packages/
+│   └── rules-core/            ← rule core (pure TS, zero runtime deps)
+│       ├── src/               ← types / engine / replay / rng
+│       └── tests/             ← scenarios + mutation + cross-language diff
+├── apps/
+│   └── web/                   ← Web host (Vite + plain DOM) ★ playable
+│       ├── src/               ← view / style / main
+│       ├── tests/e2e/         ← browser acceptance (behaviour, geometry, type, effectiveness)
+│       └── screenshots/       ← acceptance screenshots
+└── Jiugong_play/              ← Unity project (superseded, pending cleanup)
 ```
 
 ## Status
@@ -86,18 +93,34 @@ JiuGong_Plus/
 | Module | Status |
 |---|---|
 | Rule design | ✅ v1.0 frozen |
-| Rule verifiability | ✅ 7 scenarios + 7 mutations passing |
-| Unity project | ⬜ Empty template (default SampleScene only) |
-| Board rendering | ⬜ To do |
-| Game logic | ⬜ To do |
-| AI | ⬜ To do |
+| Tech stack decision | ✅ Cocos Creator + TypeScript (see `docs/decisions-tech-stack.md`) |
+| Rule core (TS) | ✅ 33 scenarios + 8 mutations + 13 diff cases |
+| Web host | ✅ Playable, 17 browser acceptance tests |
+| Cocos host | ⬜ To do |
+| AI opponent | ⬜ To do (core is already decoupled for it) |
+| Online play | ⬜ To do (core already supports deterministic replay) |
+
+## Run locally
+
+```bash
+pnpm install
+pnpm --filter @jiugong/web dev     # open http://127.0.0.1:5180
+```
+
+### Tests
+
+```bash
+pnpm test:rules                    # core scenarios
+pnpm test:mutation                 # core mutation tests
+pnpm test:diff                     # cross-language diff (needs Python)
+pnpm --filter @jiugong/web test:e2e  # browser acceptance (needs chromium)
+```
 
 ## Environment
 
-- Unity **2022.1.23f1c1** (China edition), 2D template
-- Dependencies: TextMeshPro 3.0.6, Timeline 1.7.2, Visual Scripting 1.7.8, uGUI
-- Project root: `Jiugong_play/`
-- Open: Unity Hub → Add project from disk → select `Jiugong_play/`
+- Node ≥ 20, pnpm 11 (for the core and the web host)
+- Unity **2022.1.23f1c1** (China edition) — superseded by the tech stack decision, pending cleanup
+- Cocos Creator 4.x — to be installed
 
 ## Credits
 

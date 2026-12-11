@@ -56,21 +56,22 @@
 
 ## 规则可执行性验证
 
-规则不是纸面描述 —— `docs/tests/` 里有一份参考实现，证明每条规则可以无歧义地翻译成代码：
+规则不是纸面描述 —— `packages/rules-core/` 是一份**零依赖的纯 TypeScript 规则内核**，
+`docs/tests/` 里另有早期 Python 参考实现。
 
 ```bash
-python docs/tests/test_rules_engine.py
+pnpm test:rules      # 33 例场景测试，逐条对齐 R1–R7
+pnpm test:mutation   # 8 个变异，验证场景测试真的能捕获缺陷
+pnpm test:diff       # 跨语言差分：TS 内核 vs Python 独立实现，逐手比对
 ```
-
-覆盖 7 组场景：首手禁中心格、强制落子、死宫重定向（3 种分支）、宫内占领封死、终局比占领数、宫级 3 连、连续路由链。
 
 **测试有效性用变异测试保证**：
 
-```bash
-python docs/tests/test_rules_mutation.py
-```
+该脚本逐个注入 8 个缺陷（如"把死宫路由权错归行棋方"＝退化成标准九井棋），
+确认每个缺陷都能让对应场景变 FAIL。**全绿不等于测试有效** —— 只有能捕获缺陷的测试才是真测试。
 
-该脚本逐个注入 7 个缺陷（如"把死宫路由权错归行棋方"＝退化成标准九井棋），确认每个缺陷都能让对应场景变 FAIL。**全绿不等于测试有效** —— 只有能捕获缺陷的测试才是真测试。
+这个方法在本项目**两次抓到真实缺陷**：Python 版首版场景测试自测自答（改实现照样全绿），
+TS 移植时丢失的权限校验（`state.chooser !== player` 成了死代码）。
 
 ## 项目结构
 
@@ -78,13 +79,22 @@ python docs/tests/test_rules_mutation.py
 JiuGong_Plus/
 ├── README.md                  ← 本文件
 ├── README.en.md               ← 英文版
+├── AGENTS.md                  ← 开发约定（架构 / 测试分层 / 提交规范）
 ├── LICENSE                    ← GPL-2.0
 ├── docs/
 │   ├── RULES.md               ← 规则书 v1.0（权威）
-│   └── tests/
-│       ├── test_rules_engine.py       ← 参考实现 + 场景测试
-│       └── test_rules_mutation.py     ← 变异测试（验证测试有效性）
-└── Jiugong_play/              ← Unity 工程（当前为空模板）
+│   ├── decisions-tech-stack.md← 技术栈选型决策
+│   └── tests/                 ← Python 参考实现（历史版本）
+├── packages/
+│   └── rules-core/            ← 规则内核（纯 TS，零运行时依赖）
+│       ├── src/               ← types / engine / replay / rng
+│       └── tests/             ← 场景 + 变异 + 跨语言差分
+├── apps/
+│   └── web/                   ← Web 宿主（Vite + 原生 DOM）★ 可玩
+│       ├── src/               ← view / style / main
+│       ├── tests/e2e/         ← 浏览器验收（行为 + 几何 + 排版 + 有效性）
+│       └── screenshots/       ← 验收截图
+└── Jiugong_play/              ← Unity 工程（已被技术栈决策取代，待清理）
 ```
 
 ## 开发状态
@@ -92,18 +102,34 @@ JiuGong_Plus/
 | 模块 | 状态 |
 |---|---|
 | 规则设计 | ✅ v1.0 冻结 |
-| 规则可执行性验证 | ✅ 7 场景 + 7 变异全部通过 |
-| Unity 工程 | ⬜ 空模板（仅默认 SampleScene） |
-| 棋盘渲染 | ⬜ 待开发 |
-| 对局逻辑 | ⬜ 待开发 |
-| AI | ⬜ 待开发 |
+| 技术栈选型 | ✅ Cocos Creator + TypeScript（见 `docs/decisions-tech-stack.md`） |
+| 规则内核（TS） | ✅ 33 场景 + 8 变异 + 13 跨语言差分 |
+| Web 宿主 | ✅ 可玩，17 例浏览器验收 |
+| Cocos 宿主 | ⬜ 待建 |
+| AI 对手 | ⬜ 待建（内核已为其预留解耦结构） |
+| 联机对战 | ⬜ 待建（内核已支持确定性重放） |
+
+## 本地运行
+
+```bash
+pnpm install
+pnpm --filter @jiugong/web dev     # 打开 http://127.0.0.1:5180
+```
+
+### 跑测试
+
+```bash
+pnpm test:rules                    # 内核场景测试
+pnpm test:mutation                 # 内核变异测试（验证测试有效性）
+pnpm test:diff                     # 跨语言差分（需 Python）
+pnpm --filter @jiugong/web test:e2e  # 浏览器验收（需 chromium）
+```
 
 ## 环境
 
-- Unity **2022.1.23f1c1**（中国版），2D 模板
-- 依赖：TextMeshPro 3.0.6、Timeline 1.7.2、Visual Scripting 1.7.8、uGUI
-- 工程根目录：`Jiugong_play/`
-- 打开方式：Unity Hub → Add project from disk → 选择 `Jiugong_play/`
+- Node ≥ 20、pnpm 11（开发内核与 Web 宿主）
+- Unity **2022.1.23f1c1**（中国版）—— 已被技术栈决策取代，待清理
+- Cocos Creator 4.x —— 待安装
 
 ## 致谢
 

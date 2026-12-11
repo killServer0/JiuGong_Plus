@@ -1,0 +1,126 @@
+# 九宫 Plus · 开发约定
+
+本文件只写**需要判断**的规则。纯机械的检查交给类型、测试与脚本 —— agent 跳过这类规则，什么都不会报错。
+
+---
+
+## 规则表
+
+| 规则 | 由什么拦住 |
+|---|---|
+| 交差前跑通全部测试并附截图 | `pnpm test` + `pnpm --filter @jiugong/web test:e2e`（截图落在 `apps/web/screenshots/`） |
+| 规则判定只能写在 `packages/rules-core`，视图层不许有规则逻辑 | 架构约定 + `apps/web` 不 import 引擎、内核零依赖 |
+| 改了内核必须同时更新场景测试 | `packages/rules-core/tests/scenarios.test.ts`（33 例逐条对齐 R 编号） |
+| 测试全绿不等于测试有效 | `packages/rules-core/tests/mutation.test.ts`（8 变异）+ `apps/web/tests/e2e/effectiveness.spec.ts`（4 注入） |
+| 两份实现必须独立 | `packages/rules-core/tests/python_oracle.py` 不 import 仓库里的 Python 版 |
+| 改了内核必须同步跨语言差分 | `pnpm test:diff`（TS vs Python 逐手比对） |
+| 界面画错但功能测试照样绿 | `apps/web/tests/e2e/geometry.spec.ts` + `typography.spec.ts`（量真实像素，不查变量名） |
+| 不要 `git add -A` | 仓库根目录有 `稿盘.png` 等本地文件，会被误提交 |
+
+---
+
+## 架构约定
+
+```
+packages/rules-core/     纯 TypeScript 规则内核，零运行时依赖
+                         —— 所有判定、路由、胜负都在这里
+apps/web/                Web 宿主（Vite + 原生 DOM）
+apps/cocos/              Cocos Creator 宿主（待建）
+```
+
+**内核与宿主解耦**是硬约定。理由：
+
+- 联机对战要求内核**可确定性重放**（纯函数 + 种子 PRNG + 可序列化状态 + 事件流）
+- AI 对手要求搜索算法与渲染解耦
+- AI 辅助开发要求工作面集中在纯 TS 目录
+
+因此：
+
+- 内核**不得** import 任何引擎 API、DOM API、Node API
+- 内核的 `GameState` 必须是**纯 JSON 可序列化**（无 Map / Set / 类实例）
+- 视图层**不得**包含规则逻辑，只能"把状态画出来"和"把点击变成动作"
+
+---
+
+## 坐标与编号约定
+
+规则书的编号是**左下起、行优先**（`docs/RULES.md` R1.3 / R1.4）：
+
+```
+       7 8 9      ← 上
+       4 5 6      ← 中
+       1 2 3      ← 下
+```
+
+**CSS Grid 的行 1 在上**，与规则相反。渲染时必须翻转：
+
+- 逻辑行 0（下）→ CSS 行 9（宫）/ CSS 行 3（宫内）
+- 用 `apps/web/src/view.ts` 的 `cssRow(logicalRow, totalRows)` 统一处理，别自己写死
+
+DOM 顺序决定宫在外层网格里的位置。正确顺序是 `[7, 8, 9, 4, 5, 6, 1, 2, 3]`；
+**简单倒序 `[9..1]` 是错的** —— 会让宫 1 跑到右下角。
+
+---
+
+## 测试的三层结构
+
+不要只写第一层。
+
+| 层 | 文件 | 作用 |
+|---|---|---|
+| 场景 | `packages/rules-core/tests/scenarios.test.ts` | 守规则行为，逐条对应 R 编号 |
+| 变异 | `packages/rules-core/tests/mutation.test.ts` | **证明场景测试能抓 bug** |
+| 差分 | `packages/rules-core/tests/diff.test.ts` | 两份独立实现互验，防移植带 bug |
+| 浏览器 | `apps/web/tests/e2e/*.spec.ts` | 真浏览器里的行为 + 几何 + 排版 + 有效性 |
+
+### 为什么必须有变异测试
+
+本项目实测踩过两次：
+
+1. Python 版首版场景测试全绿，但注入 4 个缺陷后**仍然全绿** —— 因为测试自己重写了路由逻辑，
+   等于「测试复现了实现」。改为全部场景走真实 API 后才抓住。
+2. TS 移植时丢掉了「只有占领者能指定」的权限校验（`state.chooser !== player` 成了死代码），
+   M8 变异存活暴露了这一点。
+
+**判断标准**：把要守的那部分故意弄坏，这个测试应该失败；只给内部变量改个名，它应该照样通过。
+
+---
+
+## 提交与 PR
+
+- 分支命名：`feat/xxx`、`fix/xxx`、`docs/xxx`
+- PR 描述要写清：**做了什么、测试结果、截图、没验证到的**
+- 本仓库有堆叠 PR 依赖（#2 基于 #1），改 base 前先看 PR 列表
+- **不要** `git add -A`：根目录有本地文件（如 `稿盘.png`）会被误提交
+
+---
+
+## 跑测试
+
+```bash
+pnpm install
+
+pnpm --filter @jiugong/rules-core typecheck   # 内核类型检查
+pnpm test:rules                               # 33 例场景
+pnpm test:mutation                            # 8 变异（验证测试有效性）
+pnpm test:diff                                # 跨语言差分（需 Python）
+
+pnpm --filter @jiugong/web typecheck          # Web 类型检查
+pnpm --filter @jiugong/web test:e2e           # 17 例浏览器验收
+pnpm --filter @jiugong/web dev                # 本地起服务（:5180）
+```
+
+浏览器测试首次需要 `npx playwright install chromium`。
+
+---
+
+## 规则改动流程
+
+1. 改 `docs/RULES.md`（条目编号是契约，不要随便重排）
+2. 改 `packages/rules-core/src/`
+3. 改 `packages/rules-core/tests/scenarios.test.ts`（新增对应 R 编号的用例）
+4. 若涉及终局归一化之类的语义，改 `packages/rules-core/tests/python_oracle.py` 对齐
+5. 跑三层测试全绿
+6. 若影响界面，改 `apps/web/` 并补 e2e
+
+**不要跳过第 3 步** —— 规则书与测试必须同步，否则下次有人改规则会以为测试已经覆盖了。
