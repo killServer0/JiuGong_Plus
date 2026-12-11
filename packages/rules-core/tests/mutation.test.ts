@@ -13,7 +13,8 @@
 
 import { afterAll, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -111,12 +112,40 @@ const MUTATIONS: readonly Mutation[] = [
   },
 ];
 
+/** 解析 vitest 入口：优先用模块解析，回退到 node_modules 直路径 */
+function resolveVitestEntry(): string {
+  try {
+    const req = createRequire(join(ROOT, 'package.json'));
+    return req.resolve('vitest/vitest.mjs');
+  } catch {
+    // 回退一：包内 node_modules
+    const direct = join(ROOT, 'node_modules', 'vitest', 'vitest.mjs');
+    if (existsSync(direct)) return direct;
+
+    // 回退二：pnpm 的 .pnpm 布局
+    const pnpmDir = join(ROOT, '..', 'node_modules', '.pnpm');
+    try {
+      for (const d of readdirSync(pnpmDir)) {
+        if (d.startsWith('vitest@')) {
+          const candidate = join(pnpmDir, d, 'node_modules', 'vitest', 'vitest.mjs');
+          if (existsSync(candidate)) return candidate;
+        }
+      }
+    } catch {
+      /* pnpm 布局不存在，继续往下 */
+    }
+
+    throw new Error('无法解析 vitest 入口，请确认已执行 pnpm install');
+  }
+}
+
 /** 跑一次主测试套件（使用当前源码） */
 function probeSuite(): { passed: boolean; output: string } {
+  const vitestEntry = resolveVitestEntry();
   try {
     const out = execFileSync(
       process.execPath,
-      [join(ROOT, 'node_modules', 'vitest', 'vitest.mjs'), 'run', '--config', join(ROOT, 'vitest.config.ts'), '--root', ROOT],
+      [vitestEntry, 'run', '--config', join(ROOT, 'vitest.config.ts'), '--root', ROOT],
       { cwd: ROOT, encoding: 'utf8', stdio: 'pipe' },
     );
     return { passed: true, output: out };
