@@ -4,7 +4,7 @@
 
 [![Rules](https://img.shields.io/badge/rules-v1.0-blue)](docs/RULES.md)
 [![Engine test](https://img.shields.io/badge/engine%20test-7%2F7%20passed-brightgreen)](docs/tests/)
-[![Unity](https://img.shields.io/badge/Unity-2022.1.23f1c1-black)](https://unity.com/)
+[![Cocos](https://img.shields.io/badge/Cocos%20Creator-4.x-black)](https://www.cocos.com/creator)
 
 ---
 
@@ -86,15 +86,18 @@ JiuGong_Plus/
 │   ├── decisions-tech-stack.md← 技术栈选型决策
 │   └── tests/                 ← Python 参考实现（历史版本）
 ├── packages/
-│   └── rules-core/            ← 规则内核（纯 TS，零运行时依赖）
-│       ├── src/               ← types / engine / replay / rng
-│       └── tests/             ← 场景 + 变异 + 跨语言差分
+│   ├── rules-core/            ← 规则内核（纯 TS，零运行时依赖）
+│   │   ├── src/               ← types / engine / replay / rng
+│   │   └── tests/             ← 场景 + 变异 + 跨语言差分
+│   └── ai/                   ← AI 对手（评估 + 搜索，只依赖 rules-core）
+│       ├── src/               ← moves / evaluate / search / player
+│       └── tests/             ← 场景 + 变异
 ├── apps/
 │   └── web/                   ← Web 宿主（Vite + 原生 DOM）★ 可玩
 │       ├── src/               ← view / style / main
 │       ├── tests/e2e/         ← 浏览器验收（行为 + 几何 + 排版 + 有效性）
 │       └── screenshots/       ← 验收截图
-└── Jiugong_play/              ← Unity 工程（已被技术栈决策取代，待清理）
+└── apps/cocos/                ← Cocos Creator 宿主（待建）
 ```
 
 ## 开发状态
@@ -106,7 +109,7 @@ JiuGong_Plus/
 | 规则内核（TS） | ✅ 33 场景 + 8 变异 + 13 跨语言差分 |
 | Web 宿主 | ✅ 可玩，17 例浏览器验收 |
 | Cocos 宿主 | ⬜ 待建 |
-| AI 对手 | ⬜ 待建（内核已为其预留解耦结构） |
+| AI 对手 | ✅ negamax 式搜索，4 档难度，34 例场景 + 8 变异 |
 | 联机对战 | ⬜ 待建（内核已支持确定性重放） |
 
 ## 本地运行
@@ -128,8 +131,8 @@ pnpm --filter @jiugong/web test:e2e  # 浏览器验收（需 chromium）
 ## 环境
 
 - Node ≥ 20、pnpm 11（开发内核与 Web 宿主）
-- Unity **2022.1.23f1c1**（中国版）—— 已被技术栈决策取代，待清理
-- Cocos Creator 4.x —— 待安装
+- Cocos Creator 4.x —— 待安装（见 docs/decisions-tech-stack.md）
+- ~~Unity~~ —— 已被技术栈决策取代，空模板已清理
 
 ## 致谢
 

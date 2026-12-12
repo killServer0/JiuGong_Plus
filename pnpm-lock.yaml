@@ -10,6 +10,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@jiugong/ai':
+        specifier: workspace:*
+        version: link:../../packages/ai
       '@jiugong/rules-core':
         specifier: workspace:*
         version: link:../../packages/rules-core
@@ -26,6 +29,22 @@ importers:
       vite:
         specifier: ^7.1.5
         version: 7.3.8(@types/node@26.6.12)
+
+  packages/ai:
+    dependencies:
+      '@jiugong/rules-core':
+        specifier: workspace:*
+        version: link:../rules-core
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.12
+        version: 26.6.12
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.4
+        version: 3.2.7(@types/node@26.6.12)
 
   packages/rules-core:
     devDependencies:

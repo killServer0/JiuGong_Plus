@@ -85,7 +85,7 @@ JiuGong_Plus/
 │       ├── src/               ← view / style / main
 │       ├── tests/e2e/         ← browser acceptance (behaviour, geometry, type, effectiveness)
 │       └── screenshots/       ← acceptance screenshots
-└── Jiugong_play/              ← Unity project (superseded, pending cleanup)
+└── apps/cocos/                ← Cocos Creator host (to be built)
 ```
 
 ## Status
@@ -119,8 +119,8 @@ pnpm --filter @jiugong/web test:e2e  # browser acceptance (needs chromium)
 ## Environment
 
 - Node ≥ 20, pnpm 11 (for the core and the web host)
-- Unity **2022.1.23f1c1** (China edition) — superseded by the tech stack decision, pending cleanup
-- Cocos Creator 4.x — to be installed
+- Cocos Creator 4.x — to be installed (see docs/decisions-tech-stack.md)
+- ~~Unity~~ — superseded by the tech stack decision; the empty template has been removed
 
 ## Credits
 
