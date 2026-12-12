@@ -1,0 +1,91 @@
+# ===== Unity =====
+# Unity 自动生成的目录（绝不提交）
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Bb]uild/
+/[Bb]uilds/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+/[Mm]emoryCaptures/
+/[Rr]ecordings/
+
+# Unity3D 生成的工程文件
+*.csproj
+*.unityproj
+*.sln
+*.suo
+*.user
+*.userprefs
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+
+# Unity3D 生成的二进制
+sysinfo.txt
+*.apk
+*.aab
+*.unitypackage
+*.app
+
+# 崩溃报告
+crashlytics-build.properties
+/[Aa]ssets/[Ss]treamingAssets/aa.meta
+/[Aa]ssets/[Ss]treamingAssets/aa/*
+
+# ===== Unity Version Control / Plastic SCM =====
+# 本工程曾用 Plastic SCM 管理，这些元数据对 git 无意义且泄漏邮箱
+.plastic/
+*.plastic
+
+# ===== IDE =====
+.vs/
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# ===== OS =====
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ===== Python（规则验证脚本）=====
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+
+# ===== Node / pnpm（TypeScript 内核）=====
+node_modules/
+.pnpm-store/
+.pnpm-debug.log*
+pnpm-debug.log*
+npm-debug.log*
+yarn-error.log*
+.npm/
+.eslintcache
+*.tsbuildinfo
+
+# ===== 构建产物 =====
+dist/
+build/
+out/
+*.local
+.DS_Store.local
+
+# ===== Playwright =====
+# 测试结果与 trace（临时产物，不入库）
+test-results/
+playwright-report/
+blob-report/
+.playwright/
+# 验收截图：入库，作为交差证据
+!apps/web/screenshots/

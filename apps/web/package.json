@@ -1,0 +1,23 @@
+{
+  "name": "@jiugong/web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "九宫 Plus · Web 宿主（Vite + 原生 DOM）",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test:e2e": "playwright test",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@jiugong/rules-core": "workspace:*"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.63.0",
+    "@types/node": "^26.6.12",
+    "typescript": "^5.9.3",
+    "vite": "^7.1.5"
+  }
+}
