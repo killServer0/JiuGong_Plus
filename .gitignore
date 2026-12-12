@@ -62,3 +62,30 @@ __pycache__/
 .pytest_cache/
 .venv/
 venv/
+
+# ===== Node / pnpm（TypeScript 内核）=====
+node_modules/
+.pnpm-store/
+.pnpm-debug.log*
+pnpm-debug.log*
+npm-debug.log*
+yarn-error.log*
+.npm/
+.eslintcache
+*.tsbuildinfo
+
+# ===== 构建产物 =====
+dist/
+build/
+out/
+*.local
+.DS_Store.local
+
+# ===== Playwright =====
+# 测试结果与 trace（临时产物，不入库）
+test-results/
+playwright-report/
+blob-report/
+.playwright/
+# 验收截图：入库，作为交差证据
+!apps/web/screenshots/

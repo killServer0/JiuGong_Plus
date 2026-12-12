@@ -1,0 +1,28 @@
+{
+  "name": "@jiugong/rules-core",
+  "version": "0.1.0",
+  "private": true,
+  "description": "九宫 Plus 规则内核 —— 纯 TypeScript，零引擎依赖，可确定性重放。",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:mutation": "vitest run --config vitest.mutation.config.ts",
+    "test:diff": "vitest run --config vitest.diff.config.ts",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  }
+}

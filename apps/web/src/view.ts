@@ -1,0 +1,373 @@
+/**
+ * 九宫 Plus · Web 宿主 —— 视图层
+ *
+ * 纯 DOM + CSS Grid，不用游戏引擎：
+ * 81 个格子用 81 个 button 元素渲染，对浏览器毫无压力。
+ *
+ * 职责边界（重要）：
+ *   - 本文件只负责「把状态画出来」和「把点击变成动作」
+ *   - **所有规则判定都在 @jiugong/rules-core 里**，这里一行规则逻辑都没有
+ *   - 这样 UI 改动不会影响规则，规则改动不会影响 UI
+ */
+
+import {
+  applyAction,
+  awaitingDesignation,
+  createInitialState,
+  isOver,
+  playableBoards,
+} from '@jiugong/rules-core';
+import type {
+  Action,
+  BoardIndex,
+  CellIndex,
+  GameEvent,
+  GameState,
+  Player,
+} from '@jiugong/rules-core';
+
+/* ------------------------------------------------------------------ *
+ * 编号工具（与 R1.3 / R1.4 一致）
+ * ------------------------------------------------------------------ */
+
+/** 宫号 1–9 → 大棋盘上的行（0=下）、列（0=左） */
+export function boardOrigin(board: BoardIndex): { row: number; col: number } {
+  return { row: Math.floor((board - 1) / 3), col: ((board - 1) % 3) };
+}
+
+/** 宫内的格 1–9 → 宫内行（0=下）、列（0=左） */
+export function cellOrigin(cell: CellIndex): { row: number; col: number } {
+  return { row: Math.floor((cell - 1) / 3), col: ((cell - 1) % 3) };
+}
+
+/**
+ * 大棋盘上的格（0–8，0=下/左）→ 宫号 + 宫内格号
+ */
+export function gridToBoardCell(row: number, col: number): { board: BoardIndex; cell: CellIndex } {
+  return {
+    board: (Math.floor(row / 3) * 3 + Math.floor(col / 3) + 1) as BoardIndex,
+    cell: ((row % 3) * 3 + (col % 3) + 1) as CellIndex,
+  };
+}
+
+/**
+ * 把「行 0 在下」的逻辑行转成 CSS Grid 的行号（CSS 行 1 在上）。
+ *
+ * 大棋盘共 9 行：逻辑行 0（下）→ CSS 行 9；逻辑行 8（上）→ CSS 行 1。
+ * 宫内共 3 行：逻辑行 0（下）→ CSS 行 3；逻辑行 2（上）→ CSS 行 1。
+ */
+export function cssRow(logicalRow: number, totalRows: number): number {
+  return totalRows - logicalRow;
+}
+
+/* ------------------------------------------------------------------ *
+ * 渲染
+ * ------------------------------------------------------------------ */
+
+const PLAYER_LABEL: Record<Player, string> = { 1: 'A', 2: 'B' } as unknown as Record<Player, string>;
+
+export interface ViewCallbacks {
+  /** 用户点击某个格子（可能非法，由调用方决定如何处理） */
+  onCellClick: (board: BoardIndex, cell: CellIndex) => void;
+  /** 用户点击某个宫（用于死宫指定） */
+  onBoardClick: (board: BoardIndex) => void;
+}
+
+export class GameView {
+  private readonly root: HTMLElement;
+  private readonly boardEl: HTMLDivElement;
+  private readonly statusEl: HTMLDivElement;
+  private readonly logEl: HTMLOListElement;
+  private readonly cells = new Map<string, HTMLButtonElement>();
+  private readonly boards = new Map<BoardIndex, HTMLDivElement>();
+  private state: GameState = createInitialState();
+
+  constructor(root: HTMLElement, private readonly cb: ViewCallbacks) {
+    this.root = root;
+    this.root.classList.add('jg-app');
+    this.root.innerHTML = '';
+
+    this.statusEl = document.createElement('div');
+    this.statusEl.className = 'jg-status';
+    this.statusEl.setAttribute('data-testid', 'status');
+
+    this.boardEl = document.createElement('div');
+    this.boardEl.className = 'jg-board';
+    this.boardEl.setAttribute('data-testid', 'board');
+    this.boardEl.setAttribute('role', 'grid');
+    this.boardEl.setAttribute('aria-label', '九宫棋盘');
+
+    this.logEl = document.createElement('ol');
+    this.logEl.className = 'jg-log';
+    this.logEl.setAttribute('data-testid', 'log');
+
+    this.buildBoard();
+    this.root.append(this.statusEl, this.boardEl, this.logEl);
+    this.render();
+  }
+
+  /** 构建 81 个格子 + 9 个宫的容器 */
+  private buildBoard(): void {
+    /**
+     * DOM 顺序决定宫在外层 3×3 网格里的位置（CSS Grid 按源码顺序自动排布）。
+     *
+     * R1.3 要求（左下为 1，行优先）：
+     *
+     *       7 8 9      ← 上
+     *       4 5 6      ← 中
+     *       1 2 3      ← 下
+     *
+     * CSS Grid 的第一项落在左上角，所以源码顺序必须写成上面这张表的样子：
+     * 第 1 个是宫 7，第 9 个是宫 3。**不能简单倒序** —— 倒序会让宫 1 跑到右下角。
+     */
+    const order: BoardIndex[] = [7, 8, 9, 4, 5, 6, 1, 2, 3];
+
+    for (const board of order) {
+      const boardEl = document.createElement('div');
+      boardEl.className = 'jg-sub';
+      boardEl.dataset['board'] = String(board);
+      boardEl.setAttribute('data-testid', `board-${board}`);
+
+      const label = document.createElement('span');
+      label.className = 'jg-sub-label';
+      label.textContent = String(board);
+      label.setAttribute('data-testid', `board-label-${board}`);
+      boardEl.append(label);
+
+      for (let c = 1; c <= 9; c++) {
+        const cell = c as CellIndex;
+        const cellOriginPos = cellOrigin(cell);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'jg-cell';
+        btn.dataset['board'] = String(board);
+        btn.dataset['cell'] = String(cell);
+        btn.setAttribute('data-testid', `cell-${board}-${cell}`);
+        btn.setAttribute('role', 'gridcell');
+        btn.setAttribute('aria-label', `宫 ${board} 格 ${cell}`);
+        // 宫内逻辑行 0 在下 → CSS 行号倒过来（宫内共 3 行）
+        btn.style.gridRow = String(cssRow(cellOriginPos.row, 3));
+        btn.style.gridColumn = String(cellOriginPos.col + 1);
+
+        const mark = document.createElement('span');
+        mark.className = 'jg-mark';
+        btn.append(mark);
+
+        btn.addEventListener('click', () => this.cb.onCellClick(board, cell));
+        boardEl.append(btn);
+        this.cells.set(`${board}-${cell}`, btn);
+      }
+
+      boardEl.addEventListener('click', (e) => {
+        // 点宫标签或宫内空白处 → 视为选中该宫
+        if (e.target === boardEl || e.target === label) this.cb.onBoardClick(board);
+      });
+
+      this.boards.set(board, boardEl);
+      this.boardEl.append(boardEl);
+    }
+  }
+
+  /** 更新视图 */
+  render(state: GameState = this.state, events: readonly GameEvent[] = []): void {
+    this.state = state;
+
+    this.renderStatus(state);
+    this.renderBoard(state);
+    this.renderLog(events);
+  }
+
+  private renderStatus(state: GameState): void {
+    const parts: string[] = [];
+
+    if (isOver(state)) {
+      if (state.status === 'draw') {
+        parts.push('和棋');
+      } else {
+        parts.push(`${PLAYER_LABEL[state.winner!]} 获胜`);
+      }
+      const a = state.owners.filter((o) => o === 1).length;
+      const b = state.owners.filter((o) => o === 2).length;
+      parts.push(`占领 ${a} : ${b}`);
+    } else if (awaitingDesignation(state)) {
+      const chooser = state.chooser as Player;
+      parts.push(`${PLAYER_LABEL[chooser]} 指定落点宫`);
+      if (chooser !== state.turn) {
+        parts.push(`（由 ${PLAYER_LABEL[state.turn]} 代为落子）`);
+      }
+    } else {
+      parts.push(`${PLAYER_LABEL[state.turn]} 落子`);
+      if (state.forced !== 0) {
+        parts.push(`必须进入宫 ${state.forced}`);
+      }
+    }
+
+    this.statusEl.textContent = parts.join(' · ');
+    this.statusEl.dataset['turn'] = String(state.turn);
+    this.statusEl.dataset['chooser'] = String(state.chooser);
+    this.statusEl.dataset['forced'] = String(state.forced);
+    this.statusEl.dataset['status'] = state.status;
+  }
+
+  private renderBoard(state: GameState): void {
+    const choosing = awaitingDesignation(state);
+
+    /**
+     * 可高亮的宫：
+     *   - 指定态（chooser !== 0）：内核的 legalBoards 返回空数组
+     *     （有待指定时不能落子），所以这里改用「所有活宫」——
+     *     占领者要能挑一个宫发配对手过去。
+     *   - 强制态（forced !== 0）：高亮那个必须进的宫。
+     *   - 其余情况（首手或无约束）：**不高亮**。
+     *     首手可以落在任意宫，全高亮等于没高亮，反而看不清棋盘。
+     */
+    const legal = choosing
+      ? new Set(playableBoards(state))
+      : state.forced !== 0
+        ? new Set([state.forced as BoardIndex])
+        : new Set<BoardIndex>();
+
+    for (const [key, btn] of this.cells) {
+      const [bStr, cStr] = key.split('-');
+      const board = Number(bStr) as BoardIndex;
+      const cell = Number(cStr) as CellIndex;
+
+      const owner = state.owners[board - 1];
+      const value = state.cells[(board - 1) * 9 + (cell - 1)] as 0 | Player;
+
+      btn.classList.toggle('jg-cell--a', value === 1);
+      btn.classList.toggle('jg-cell--b', value === 2);
+      btn.classList.toggle('jg-cell--taken', value !== 0);
+      btn.classList.toggle('jg-cell--forced', !choosing && legal.has(board));
+      btn.classList.toggle('jg-cell--selectable', choosing && legal.has(board));
+
+      // 宫被占领 → 该宫所有格不可点
+      const boardDead = owner !== 0;
+      btn.disabled = boardDead;
+
+      const mark = btn.firstElementChild as HTMLSpanElement;
+      mark.textContent = value === 1 ? '✕' : value === 2 ? '○' : '';
+    }
+
+    for (const [board, el] of this.boards) {
+      const owner = state.owners[board - 1];
+      el.classList.toggle('jg-sub--a', owner === 1);
+      el.classList.toggle('jg-sub--b', owner === 2);
+      el.classList.toggle('jg-sub--draw', owner === 3);
+      el.classList.toggle('jg-sub--forced', !choosing && legal.has(board));
+      el.classList.toggle('jg-sub--selectable', choosing && legal.has(board));
+      el.dataset['owner'] = String(owner);
+    }
+  }
+
+  private renderLog(events: readonly GameEvent[]): void {
+    if (events.length === 0) {
+      // 空态：没有记录时显示提示，而不是一个空框
+      if (this.logEl.childElementCount === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'jg-log-empty';
+        empty.setAttribute('data-testid', 'log-empty');
+        empty.textContent = '还没有落子 —— A 先手，不能落在中心宫的中心格';
+        this.root.append(empty);
+      }
+      return;
+    }
+
+    // 有记录了：移除空态
+    this.root.querySelector('.jg-log-empty')?.remove();
+
+    for (const ev of events) {
+      const li = document.createElement('li');
+      li.className = 'jg-log-item';
+      li.dataset['event'] = ev.type;
+
+      switch (ev.type) {
+        case 'move':
+          li.textContent = `${PLAYER_LABEL[ev.player]} 落子：宫 ${ev.board} · 格 ${ev.cell}`;
+          break;
+        case 'capture':
+          li.textContent = `${PLAYER_LABEL[ev.player]} 占领宫 ${ev.board}`;
+          li.classList.add('jg-log-item--capture');
+          break;
+        case 'board-draw':
+          li.textContent = `宫 ${ev.board} 判为平局宫`;
+          li.classList.add('jg-log-item--draw');
+          break;
+        case 'win':
+          li.textContent =
+            ev.reason === 'board-line'
+              ? `${PLAYER_LABEL[ev.player]} 连成三宫，获胜！`
+              : `${PLAYER_LABEL[ev.player]} 占领数更多，获胜！`;
+          li.classList.add('jg-log-item--win');
+          break;
+        case 'draw':
+          li.textContent = '占领数相同，和棋';
+          li.classList.add('jg-log-item--draw');
+          break;
+        case 'force':
+          li.textContent = `下一手必须进入宫 ${ev.board}`;
+          break;
+        case 'designate-request':
+          li.textContent = `${PLAYER_LABEL[ev.chooser]} 获得指定权`;
+          li.classList.add('jg-log-item--designate');
+          break;
+        case 'designated':
+          li.textContent = `指定落点：宫 ${ev.board}`;
+          li.classList.add('jg-log-item--designate');
+          break;
+      }
+      this.logEl.prepend(li);
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * 控制器
+ * ------------------------------------------------------------------ */
+
+export class GameController {
+  private state: GameState = createInitialState();
+  private readonly view: GameView;
+
+  constructor(root: HTMLElement) {
+    this.view = new GameView(root, {
+      onCellClick: (board, cell) => this.handleCellClick(board, cell),
+      onBoardClick: (board) => this.handleBoardClick(board),
+    });
+  }
+
+  /** 当前状态（供测试读取） */
+  getState(): GameState {
+    return this.state;
+  }
+
+  /** 重开一局 */
+  reset(): void {
+    this.state = createInitialState();
+    this.view.render(this.state, []);
+  }
+
+  private handleCellClick(board: BoardIndex, cell: CellIndex): void {
+    if (awaitingDesignation(this.state)) {
+      // 待指定状态：点击宫内任意空格 = 选这个宫
+      this.handleBoardClick(board);
+      return;
+    }
+    this.apply({ type: 'drop', board, cell });
+  }
+
+  private handleBoardClick(board: BoardIndex): void {
+    if (!awaitingDesignation(this.state)) return;
+    this.apply({ type: 'designate', player: this.state.chooser as Player, board });
+  }
+
+  private apply(action: Action): void {
+    try {
+      const result = applyAction(this.state, action);
+      this.state = result.state;
+      this.view.render(this.state, result.events);
+    } catch {
+      // 非法动作：静默忽略（UI 已通过 disabled / 高亮表达可落点范围）
+    }
+  }
+}

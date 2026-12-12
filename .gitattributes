@@ -1,0 +1,15 @@
+# 统一文本行尾为 LF，避免跨平台行尾差异导致测试失效。
+#
+# 背景：本仓库在 Windows 上检出时，git 的 core.autocrlf 会把文本转成 CRLF；
+# 变异测试用 \n 做多行字符串匹配，在 CRLF 文件上匹配不到，
+# 注入的缺陷实际没有应用，导致"变异存活"的假象。
+#
+# 固定 eol=lf 后，任何平台检出都是 LF，行为一致。
+* text=auto eol=lf
+
+# 明确二进制，不按文本处理
+*.png binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
