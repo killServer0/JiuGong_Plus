@@ -340,3 +340,36 @@ button.jg-btn:focus-visible {
   outline: 3px solid var(--jg-select);
   outline-offset: 2px;
 }
+
+/* ---------- 对局控件 ---------- */
+.jg-select {
+  appearance: none;
+  padding: 7px 26px 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--jg-line);
+  background-color: var(--jg-surface);
+  background-image: linear-gradient(45deg, transparent 50%, var(--jg-muted) 50%),
+    linear-gradient(135deg, var(--jg-muted) 50%, transparent 50%);
+  background-position: calc(100% - 14px) 52%, calc(100% - 9px) 52%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  color: var(--jg-ink);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.jg-select:focus-visible {
+  outline: 3px solid var(--jg-select);
+  outline-offset: 2px;
+}
+
+/* ---------- AI 思考中 ---------- */
+.jg-status--thinking {
+  color: var(--jg-select);
+  border-color: var(--jg-select);
+}
+
+.jg-ai-thinking .jg-cell {
+  cursor: progress;
+}
