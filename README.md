@@ -86,9 +86,12 @@ JiuGong_Plus/
 │   ├── decisions-tech-stack.md← 技术栈选型决策
 │   └── tests/                 ← Python 参考实现（历史版本）
 ├── packages/
-│   └── rules-core/            ← 规则内核（纯 TS，零运行时依赖）
-│       ├── src/               ← types / engine / replay / rng
-│       └── tests/             ← 场景 + 变异 + 跨语言差分
+│   ├── rules-core/            ← 规则内核（纯 TS，零运行时依赖）
+│   │   ├── src/               ← types / engine / replay / rng
+│   │   └── tests/             ← 场景 + 变异 + 跨语言差分
+│   └── ai/                   ← AI 对手（评估 + 搜索，只依赖 rules-core）
+│       ├── src/               ← moves / evaluate / search / player
+│       └── tests/             ← 场景 + 变异
 ├── apps/
 │   └── web/                   ← Web 宿主（Vite + 原生 DOM）★ 可玩
 │       ├── src/               ← view / style / main
@@ -106,7 +109,7 @@ JiuGong_Plus/
 | 规则内核（TS） | ✅ 33 场景 + 8 变异 + 13 跨语言差分 |
 | Web 宿主 | ✅ 可玩，17 例浏览器验收 |
 | Cocos 宿主 | ⬜ 待建 |
-| AI 对手 | ⬜ 待建（内核已为其预留解耦结构） |
+| AI 对手 | ✅ negamax 式搜索，4 档难度，34 例场景 + 8 变异 |
 | 联机对战 | ⬜ 待建（内核已支持确定性重放） |
 
 ## 本地运行
