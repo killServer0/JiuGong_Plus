@@ -4,7 +4,7 @@
 
 [![Rules](https://img.shields.io/badge/rules-v1.0-blue)](docs/RULES.md)
 [![Engine test](https://img.shields.io/badge/engine%20test-7%2F7%20passed-brightgreen)](docs/tests/)
-[![Unity](https://img.shields.io/badge/Unity-2022.1.23f1c1-black)](https://unity.com/)
+[![Cocos](https://img.shields.io/badge/Cocos%20Creator-4.x-black)](https://www.cocos.com/creator)
 
 ---
 
@@ -97,7 +97,7 @@ JiuGong_Plus/
 │       ├── src/               ← view / style / main
 │       ├── tests/e2e/         ← 浏览器验收（行为 + 几何 + 排版 + 有效性）
 │       └── screenshots/       ← 验收截图
-└── Jiugong_play/              ← Unity 工程（已被技术栈决策取代，待清理）
+└── apps/cocos/                ← Cocos Creator 宿主（待建）
 ```
 
 ## 开发状态
@@ -131,8 +131,8 @@ pnpm --filter @jiugong/web test:e2e  # 浏览器验收（需 chromium）
 ## 环境
 
 - Node ≥ 20、pnpm 11（开发内核与 Web 宿主）
-- Unity **2022.1.23f1c1**（中国版）—— 已被技术栈决策取代，待清理
-- Cocos Creator 4.x —— 待安装
+- Cocos Creator 4.x —— 待安装（见 docs/decisions-tech-stack.md）
+- ~~Unity~~ —— 已被技术栈决策取代，空模板已清理
 
 ## 致谢
 
