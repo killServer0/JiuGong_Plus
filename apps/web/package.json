@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@jiugong/ai": "workspace:*",
     "@jiugong/rules-core": "workspace:*"
   },
   "devDependencies": {

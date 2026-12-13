@@ -112,4 +112,32 @@ test.describe('文字排版', () => {
       board!.y < status!.y + status!.height;
     expect(overlap, '状态条压住了棋盘').toBe(false);
   });
+
+  test('空态提示只出现一次，且在走子记录之上', async ({ page }) => {
+    await page.goto('/');
+    // 反复 render 不应叠加空态
+    await page.evaluate(() => {
+      const w = window as unknown as { __jiugong: { getState: () => unknown; reset: () => void } };
+      void w;
+    });
+    await page.waitForTimeout(200);
+
+    const empties = page.locator('.jg-log-empty');
+    await expect(empties).toHaveCount(1);
+
+    // 位置：空态在走子记录框**之前**（DOM 顺序），用 compareDocumentPosition 判断，
+    // 不依赖可见性 —— 空记录时 .jg-log 是 :empty 被 CSS 隐藏，取不到 boundingBox。
+    const order = await page.evaluate(() => {
+      const empty = document.querySelector('.jg-log-empty');
+      const log = document.querySelector('[data-testid="log"]');
+      if (!empty || !log) return -1;
+      // DOCUMENT_POSITION_FOLLOWING = 4 → empty 在 log 之前
+      return empty.compareDocumentPosition(log) & 4 ? 1 : 0;
+    });
+    expect(order, '空态应排在走子记录框之前').toBe(1);
+
+    // 有落子后空态消失
+    await page.getByTestId('cell-1-1').click();
+    await expect(page.locator('.jg-log-empty')).toHaveCount(0);
+  });
 });

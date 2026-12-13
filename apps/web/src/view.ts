@@ -25,6 +25,8 @@ import type {
   GameState,
   Player,
 } from '@jiugong/rules-core';
+import { DIFFICULTIES, chooseAiMove, decider } from '@jiugong/ai';
+import type { Difficulty } from '@jiugong/ai';
 
 /* ------------------------------------------------------------------ *
  * 编号工具（与 R1.3 / R1.4 一致）
@@ -81,6 +83,8 @@ export class GameView {
   private readonly cells = new Map<string, HTMLButtonElement>();
   private readonly boards = new Map<BoardIndex, HTMLDivElement>();
   private state: GameState = createInitialState();
+  /** AI 是否正在思考 */
+  private aiThinking = false;
 
   constructor(root: HTMLElement, private readonly cb: ViewCallbacks) {
     this.root = root;
@@ -172,6 +176,13 @@ export class GameView {
   render(state: GameState = this.state, events: readonly GameEvent[] = []): void {
     this.state = state;
 
+    if (this.aiThinking) {
+      // AI 思考中：只更新数据，不覆盖「AI 思考中…」提示
+      this.renderBoard(state);
+      this.renderLog(events);
+      return;
+    }
+
     this.renderStatus(state);
     this.renderBoard(state);
     this.renderLog(events);
@@ -260,15 +271,31 @@ export class GameView {
     }
   }
 
+  /** 切换「AI 思考中」的界面提示 */
+  setAiThinking(on: boolean): void {
+    this.aiThinking = on;
+    this.root.classList.toggle('jg-ai-thinking', on);
+    this.statusEl.dataset['aiThinking'] = on ? 'true' : 'false';
+    if (on) {
+      this.statusEl.dataset['aiPrevious'] = this.statusEl.textContent ?? '';
+      this.statusEl.textContent = 'AI 思考中…';
+      this.statusEl.classList.add('jg-status--thinking');
+    } else {
+      this.statusEl.classList.remove('jg-status--thinking');
+    }
+  }
+
   private renderLog(events: readonly GameEvent[]): void {
     if (events.length === 0) {
-      // 空态：没有记录时显示提示，而不是一个空框
-      if (this.logEl.childElementCount === 0) {
+      // 空态：没有记录时显示提示，而不是一个空框。
+      // 必须去重 —— render 会被反复调用，否则会追加出多个空态提示。
+      if (!this.root.querySelector('.jg-log-empty')) {
         const empty = document.createElement('div');
         empty.className = 'jg-log-empty';
         empty.setAttribute('data-testid', 'log-empty');
         empty.textContent = '还没有落子 —— A 先手，不能落在中心宫的中心格';
-        this.root.append(empty);
+        // 插在走子记录框**之前**，保持视觉顺序（记录区在最后）
+        this.root.insertBefore(empty, this.logEl);
       }
       return;
     }
@@ -325,11 +352,32 @@ export class GameView {
  * 控制器
  * ------------------------------------------------------------------ */
 
+/** 对局模式 */
+export type GameMode = 'pvp' | 'pve';
+
+export interface GameOptions {
+  /** 对局模式：双人对战 or 人机对战 */
+  readonly mode: GameMode;
+  /** 人机对战时，AI 执子方 */
+  readonly aiPlayer: Player;
+  /** 难度 */
+  readonly difficulty: Difficulty;
+}
+
 export class GameController {
   private state: GameState = createInitialState();
+  /** AI 是否正在思考 */
+  private aiThinking = false;
   private readonly view: GameView;
+  private options: GameOptions;
+  private aiTimer: number | null = null;
 
-  constructor(root: HTMLElement) {
+  constructor(root: HTMLElement, options?: Partial<GameOptions>) {
+    this.options = {
+      mode: options?.mode ?? 'pvp',
+      aiPlayer: options?.aiPlayer ?? 2,
+      difficulty: options?.difficulty ?? DIFFICULTIES.normal,
+    };
     this.view = new GameView(root, {
       onCellClick: (board, cell) => this.handleCellClick(board, cell),
       onBoardClick: (board) => this.handleBoardClick(board),
@@ -341,13 +389,28 @@ export class GameController {
     return this.state;
   }
 
+  /** AI 是否正在思考 */
+  isAiThinking(): boolean {
+    return this.aiThinking;
+  }
+
   /** 重开一局 */
   reset(): void {
+    this.cancelAi();
     this.state = createInitialState();
     this.view.render(this.state, []);
+    this.maybeTriggerAi();
+  }
+
+  /** 切换对局模式（会重开一局） */
+  setOptions(next: Partial<GameOptions>): void {
+    this.cancelAi();
+    this.options = { ...this.options, ...next };
+    this.reset();
   }
 
   private handleCellClick(board: BoardIndex, cell: CellIndex): void {
+    if (this.aiThinking) return; // AI 思考时不接受输入
     if (awaitingDesignation(this.state)) {
       // 待指定状态：点击宫内任意空格 = 选这个宫
       this.handleBoardClick(board);
@@ -357,6 +420,7 @@ export class GameController {
   }
 
   private handleBoardClick(board: BoardIndex): void {
+    if (this.aiThinking) return;
     if (!awaitingDesignation(this.state)) return;
     this.apply({ type: 'designate', player: this.state.chooser as Player, board });
   }
@@ -368,6 +432,46 @@ export class GameController {
       this.view.render(this.state, result.events);
     } catch {
       // 非法动作：静默忽略（UI 已通过 disabled / 高亮表达可落点范围）
+      return;
     }
+    this.maybeTriggerAi();
+  }
+
+  /**
+   * 若轮到 AI 决策，就启动思考。
+   *
+   * 用 setTimeout 让出主线程：搜索是 CPU 密集的，
+   * 直接同步跑会卡住界面（专家难度可能几百毫秒到数秒）。
+   */
+  private maybeTriggerAi(): void {
+    if (this.options.mode !== 'pve') return;
+    if (this.state.status !== 'playing') return;
+    if (decider(this.state) !== this.options.aiPlayer) return;
+    if (this.aiTimer !== null) return;
+
+    this.aiThinking = true;
+    this.view.setAiThinking(true);
+
+    this.aiTimer = window.setTimeout(() => {
+      this.aiTimer = null;
+      this.aiThinking = false;
+      this.view.setAiThinking(false);
+
+      const turn = chooseAiMove(this.state, this.options.aiPlayer, this.options.difficulty);
+      if (turn.action) {
+        this.apply(turn.action);
+      } else {
+        // AI 无法决策（例如决策权在别人手上）——不该发生，防御性处理
+        this.view.render(this.state, []);
+      }
+    }, 30);
+  }
+
+  private cancelAi(): void {
+    if (this.aiTimer !== null) {
+      window.clearTimeout(this.aiTimer);
+      this.aiTimer = null;
+    }
+    this.aiThinking = false;
   }
 }

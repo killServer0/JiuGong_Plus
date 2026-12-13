@@ -247,6 +247,20 @@ export function applyAction(state: GameState, action: Action): ActionResult {
   return applyDrop(state, action.board, action.cell);
 }
 
+/**
+ * 尝试应用一个动作；非法则返回 null（不抛异常）。
+ *
+ * 给「需要枚举/试探」的场景用 —— 例如 AI 搜索要评估每个候选着法，
+ * 不能因为某一个候选非法就让整个搜索崩掉。
+ */
+export function tryApplyAction(state: GameState, action: Action): ActionResult | null {
+  try {
+    return applyAction(state, action);
+  } catch {
+    return null;
+  }
+}
+
 /** 落子（R3 / R4 / R6 结算 + 路由） */
 function applyDrop(state: GameState, board: BoardIndex, cell: CellIndex): ActionResult {
   assertDropLegal(state, state.turn, board, cell);
