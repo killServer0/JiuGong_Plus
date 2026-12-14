@@ -89,9 +89,11 @@ JiuGong_Plus/
 │   ├── rules-core/            ← 规则内核（纯 TS，零运行时依赖）
 │   │   ├── src/               ← types / engine / replay / rng
 │   │   └── tests/             ← 场景 + 变异 + 跨语言差分
-│   └── ai/                   ← AI 对手（评估 + 搜索，只依赖 rules-core）
-│       ├── src/               ← moves / evaluate / search / player
-│       └── tests/             ← 场景 + 变异
+│   ├── ai/                   ← AI 对手（评估 + 搜索，只依赖 rules-core）
+│   │   ├── src/               ← moves / evaluate / search / player
+│   │   └── tests/             ← 场景 + 变异
+│   ├── protocol/              ← 联机消息协议 + 复算校验
+│   └── server/                ← 权威对局服务器（事件溯源，ws）
 ├── apps/
 │   └── web/                   ← Web 宿主（Vite + 原生 DOM）★ 可玩
 │       ├── src/               ← view / style / main
@@ -110,13 +112,14 @@ JiuGong_Plus/
 | Web 宿主 | ✅ 可玩，17 例浏览器验收 |
 | Cocos 宿主 | ⬜ 待建 |
 | AI 对手 | ✅ negamax 式搜索，4 档难度，34 例场景 + 8 变异 |
-| 联机对战 | ⬜ 待建（内核已支持确定性重放） |
+| 联机对战 | ✅ 权威服务器 + 事件溯源 + 客户端复算校验 |
 
 ## 本地运行
 
 ```bash
 pnpm install
 pnpm --filter @jiugong/web dev     # 打开 http://127.0.0.1:5180
+pnpm --filter @jiugong/server start  # 联机服务器（:5181）
 ```
 
 ### 跑测试
@@ -125,7 +128,9 @@ pnpm --filter @jiugong/web dev     # 打开 http://127.0.0.1:5180
 pnpm test:rules                    # 内核场景测试
 pnpm test:mutation                 # 内核变异测试（验证测试有效性）
 pnpm test:diff                     # 跨语言差分（需 Python）
-pnpm --filter @jiugong/web test:e2e  # 浏览器验收（需 chromium）
+pnpm --filter @jiugong/protocol test  # 协议与复算校验
+pnpm --filter @jiugong/server test    # 房间逻辑 + 端到端
+pnpm --filter @jiugong/web test:e2e  # 浏览器验收（含联机，需 chromium）
 ```
 
 ## 环境

@@ -25,6 +25,8 @@
 packages/rules-core/     纯 TypeScript 规则内核，零运行时依赖
                          —— 所有判定、路由、胜负都在这里
 packages/ai/             AI 对手（评估 + 搜索），只依赖 rules-core
+packages/protocol/      联机消息协议（纯类型 + 编解码 + 复算校验）
+packages/server/        权威对局服务器（事件溯源，ws 传输）
 apps/web/                Web 宿主（Vite + 原生 DOM）
 apps/cocos/              Cocos Creator 宿主（待建）
 ```
@@ -41,6 +43,9 @@ apps/cocos/              Cocos Creator 宿主（待建）
 - 内核的 `GameState` 必须是**纯 JSON 可序列化**（无 Map / Set / 类实例）
 - 视图层**不得**包含规则逻辑，只能"把状态画出来"和"把点击变成动作"
 - AI 包**不得** import 引擎 API；它只依赖 rules-core，可跑在 Node / Worker / 服务端
+- protocol / server 包**不得** import 引擎或 DOM API
+- 联机：**服务器权威**。客户端本地**不预演**动作，等服务器广播再更新；
+  客户端用同一份 rules-core 复算校验，服务器快照只用来「对答案」
 
 ### AI 搜索的特殊约定
 
@@ -127,8 +132,11 @@ pnpm --filter @jiugong/ai typecheck            # AI 类型检查
 pnpm --filter @jiugong/ai test                # 34 例 AI 场景
 pnpm --filter @jiugong/ai test:mutation        # 8 变异（AI 测试有效性）
 
+pnpm --filter @jiugong/protocol test          # 13 例协议/复算校验
+pnpm --filter @jiugong/server test            # 20 例房间逻辑 + 端到端
+
 pnpm --filter @jiugong/web typecheck          # Web 类型检查
-pnpm --filter @jiugong/web test:e2e           # 23 例浏览器验收
+pnpm --filter @jiugong/web test:e2e           # 27 例浏览器验收（含联机）
 pnpm --filter @jiugong/web dev                # 本地起服务（:5180）
 ```
 

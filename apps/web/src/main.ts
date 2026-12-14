@@ -22,6 +22,7 @@ modeSelect.setAttribute('aria-label', '对局模式');
 for (const [value, label] of [
   ['pvp', '双人对战'],
   ['pve', '人机对战'],
+  ['online', '联机对战'],
 ] as const) {
   const opt = document.createElement('option');
   opt.value = value;
@@ -57,6 +58,33 @@ for (const key of ['easy', 'normal', 'hard', 'expert'] as const) {
 }
 difficultySelect.value = 'normal';
 
+const serverInput = document.createElement('input');
+serverInput.id = 'server';
+serverInput.className = 'jg-input';
+serverInput.type = 'text';
+serverInput.setAttribute('data-testid', 'server-input');
+serverInput.setAttribute('aria-label', '联机服务器地址');
+serverInput.value = 'ws://127.0.0.1:5181';
+serverInput.placeholder = 'ws://…';
+
+const roomInput = document.createElement('input');
+roomInput.id = 'room';
+roomInput.className = 'jg-input';
+roomInput.type = 'text';
+roomInput.setAttribute('data-testid', 'room-input');
+roomInput.setAttribute('aria-label', '房间号');
+roomInput.value = 'room1';
+roomInput.placeholder = '房间号';
+
+const nameInput = document.createElement('input');
+nameInput.id = 'name';
+nameInput.className = 'jg-input';
+nameInput.type = 'text';
+nameInput.setAttribute('data-testid', 'name-input');
+nameInput.setAttribute('aria-label', '玩家名');
+nameInput.value = '玩家' + Math.random().toString(36).slice(2, 6);
+nameInput.placeholder = '玩家名';
+
 const restartBtn = document.createElement('button');
 restartBtn.id = 'restart';
 restartBtn.type = 'button';
@@ -64,7 +92,22 @@ restartBtn.className = 'jg-btn';
 restartBtn.textContent = '重新开始';
 restartBtn.setAttribute('data-testid', 'restart');
 
-controls.append(modeSelect, aiSideSelect, difficultySelect, restartBtn);
+controls.append(modeSelect, aiSideSelect, difficultySelect, serverInput, roomInput, nameInput, restartBtn);
+
+/** 按模式显示/隐藏相关控件 —— 联机模式下没有 AI，隐藏以免误导 */
+function syncControlVisibility(): void {
+  const mode = modeSelect.value;
+  const isPve = mode === 'pve';
+  aiSideSelect.style.display = isPve ? '' : 'none';
+  difficultySelect.style.display = isPve ? '' : 'none';
+  // 联机相关输入框**始终显示** —— 用户要先填参数才能连上，
+  // 若在非联机模式隐藏，就没法先填好再切模式。
+  serverInput.style.display = '';
+  roomInput.style.display = '';
+  nameInput.style.display = '';
+}
+
+syncControlVisibility();
 app.append(controls);
 
 // ---------- 棋盘容器（视图渲染时只清这个）----------
@@ -77,15 +120,19 @@ const controller = new GameController(boardHost);
 /** 读控件值 */
 function readOptions() {
   return {
-    mode: modeSelect.value === 'pve' ? ('pve' as const) : ('pvp' as const),
+    mode: modeSelect.value === 'pve' ? ('pve' as const) : modeSelect.value === 'online' ? ('online' as const) : ('pvp' as const),
     aiPlayer: Number(aiSideSelect.value) as Player,
     difficulty: DIFFICULTIES[difficultySelect.value as keyof typeof DIFFICULTIES]!,
+    serverUrl: serverInput.value.trim(),
+    roomId: roomInput.value.trim(),
+    playerId: nameInput.value.trim() || 'p-' + Math.random().toString(36).slice(2, 8),
   };
 }
 
 // 控件变化 → 切模式并重开
-for (const el of [modeSelect, aiSideSelect, difficultySelect]) {
+for (const el of [modeSelect, aiSideSelect, difficultySelect, serverInput, roomInput, nameInput]) {
   el.addEventListener('change', () => {
+    syncControlVisibility();
     controller.setOptions(readOptions());
   });
 }
@@ -101,7 +148,8 @@ declare global {
       getState: () => unknown;
       reset: () => void;
       isAiThinking: () => boolean;
-      setMode: (mode: 'pvp' | 'pve', difficulty?: string) => void;
+      setMode: (mode: 'pvp' | 'pve' | 'online', difficulty?: string) => void;
+      getOnlineStatus: () => string;
     };
   }
 }
@@ -115,4 +163,5 @@ window.__jiugong = {
     if (difficulty) difficultySelect.value = difficulty;
     controller.setOptions(readOptions());
   },
+  getOnlineStatus: () => controller.getOnlineStatus(),
 };

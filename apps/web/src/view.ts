@@ -26,6 +26,7 @@ import type {
   Player,
 } from '@jiugong/rules-core';
 import { DIFFICULTIES, chooseAiMove, decider } from '@jiugong/ai';
+import { OnlineClient } from './online.js';
 import type { Difficulty } from '@jiugong/ai';
 
 /* ------------------------------------------------------------------ *
@@ -85,6 +86,8 @@ export class GameView {
   private state: GameState = createInitialState();
   /** AI 是否正在思考 */
   private aiThinking = false;
+  /** 联机状态条 */
+  private onlineEl: HTMLDivElement | null = null;
 
   constructor(root: HTMLElement, private readonly cb: ViewCallbacks) {
     this.root = root;
@@ -271,6 +274,28 @@ export class GameView {
     }
   }
 
+  /** 联机状态提示（显示在状态条上方） */
+  setOnlineStatus(status: string, detail?: string): void {
+    const text = detail ? status + '：' + detail : status;
+    if (!this.onlineEl) {
+      this.onlineEl = document.createElement('div');
+      this.onlineEl.className = 'jg-online';
+      this.onlineEl.setAttribute('data-testid', 'online-status');
+      this.root.insertBefore(this.onlineEl, this.statusEl);
+    }
+    this.onlineEl.textContent = text;
+    this.onlineEl.dataset['status'] = status;
+  }
+
+  /** 往走子记录里追加一条消息 */
+  addLog(kind: 'info' | 'error', text: string): void {
+    this.root.querySelector('.jg-log-empty')?.remove();
+    const li = document.createElement('li');
+    li.className = 'jg-log-item jg-log-item--' + kind;
+    li.textContent = text;
+    this.logEl.prepend(li);
+  }
+
   /** 切换「AI 思考中」的界面提示 */
   setAiThinking(on: boolean): void {
     this.aiThinking = on;
@@ -287,9 +312,12 @@ export class GameView {
 
   private renderLog(events: readonly GameEvent[]): void {
     if (events.length === 0) {
-      // 空态：没有记录时显示提示，而不是一个空框。
+      // 空态：还没有任何记录时显示提示，而不是一个空框。
       // 必须去重 —— render 会被反复调用，否则会追加出多个空态提示。
-      if (!this.root.querySelector('.jg-log-empty')) {
+      // ⚠️ 判断依据是**棋盘上有没有子**，不是 events 是否为空 ——
+      //    联机模式下状态由服务器推送，events 可能为空但盘上已有子。
+      const hasStones = this.state.cells.some((v) => v !== 0);
+      if (!hasStones && !this.root.querySelector('.jg-log-empty')) {
         const empty = document.createElement('div');
         empty.className = 'jg-log-empty';
         empty.setAttribute('data-testid', 'log-empty');
@@ -300,7 +328,7 @@ export class GameView {
       return;
     }
 
-    // 有记录了：移除空态
+    // 有记录了（或盘上已有子）：移除空态
     this.root.querySelector('.jg-log-empty')?.remove();
 
     for (const ev of events) {
@@ -353,15 +381,21 @@ export class GameView {
  * ------------------------------------------------------------------ */
 
 /** 对局模式 */
-export type GameMode = 'pvp' | 'pve';
+export type GameMode = 'pvp' | 'pve' | 'online';
 
 export interface GameOptions {
-  /** 对局模式：双人对战 or 人机对战 */
+  /** 对局模式：双人对战 / 人机对战 / 联机对战 */
   readonly mode: GameMode;
   /** 人机对战时，AI 执子方 */
   readonly aiPlayer: Player;
   /** 难度 */
   readonly difficulty: Difficulty;
+  /** 联机服务器地址（ws://…） */
+  readonly serverUrl?: string | undefined;
+  /** 联机房间号 */
+  readonly roomId?: string | undefined;
+  /** 联机玩家标识 */
+  readonly playerId?: string | undefined;
 }
 
 export class GameController {
@@ -371,12 +405,19 @@ export class GameController {
   private readonly view: GameView;
   private options: GameOptions;
   private aiTimer: number | null = null;
+  /** 联机客户端 */
+  private online: OnlineClient | null = null;
+  /** 联机状态提示 */
+  private onlineStatus = '';
 
   constructor(root: HTMLElement, options?: Partial<GameOptions>) {
     this.options = {
       mode: options?.mode ?? 'pvp',
       aiPlayer: options?.aiPlayer ?? 2,
       difficulty: options?.difficulty ?? DIFFICULTIES.normal,
+      serverUrl: options?.serverUrl,
+      roomId: options?.roomId,
+      playerId: options?.playerId,
     };
     this.view = new GameView(root, {
       onCellClick: (board, cell) => this.handleCellClick(board, cell),
@@ -399,7 +440,56 @@ export class GameController {
     this.cancelAi();
     this.state = createInitialState();
     this.view.render(this.state, []);
-    this.maybeTriggerAi();
+    if (this.options.mode === 'online') {
+      this.connectOnline();
+    } else {
+      this.maybeTriggerAi();
+    }
+  }
+
+  /** 联机客户端（测试可读） */
+  getOnlineClient(): OnlineClient | null {
+    return this.online;
+  }
+
+  /** 联机状态提示 */
+  getOnlineStatus(): string {
+    return this.onlineStatus;
+  }
+
+  /** 连接联机服务器 */
+  private connectOnline(): void {
+    this.online?.disconnect();
+
+    const url = this.options.serverUrl;
+    const roomId = this.options.roomId;
+    const playerId = this.options.playerId;
+    if (!url || !roomId || !playerId) {
+      this.onlineStatus = '联机参数不完整';
+      this.view.setOnlineStatus('error', '联机参数不完整');
+      return;
+    }
+
+    this.online = new OnlineClient(url, roomId, playerId, {
+      onState: (state) => {
+        this.state = state;
+        this.view.render(this.state, []);
+      },
+      onStatus: (status, detail) => {
+        this.onlineStatus = detail ?? status;
+        this.view.setOnlineStatus(status, detail);
+      },
+      onRejected: (reason) => {
+        this.view.addLog('error', '动作被拒绝：' + reason);
+      },
+      onOpponent: (online) => {
+        this.view.addLog('info', online ? '对手已上线' : '对手已离线');
+      },
+      onDiverged: (detail) => {
+        this.view.addLog('error', '状态分歧：' + detail);
+      },
+    });
+    this.online.connect();
   }
 
   /** 切换对局模式（会重开一局） */
@@ -426,6 +516,13 @@ export class GameController {
   }
 
   private apply(action: Action): void {
+    // 联机模式：**本地不预演**。动作发给服务器，等广播回来再更新状态。
+    // 理由：服务器权威。若本地先改了状态，两端就会不一致。
+    if (this.options.mode === 'online') {
+      this.online?.submit(action);
+      return;
+    }
+
     try {
       const result = applyAction(this.state, action);
       this.state = result.state;

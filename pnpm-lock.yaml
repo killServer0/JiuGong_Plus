@@ -13,9 +13,15 @@ importers:
       '@jiugong/ai':
         specifier: workspace:*
         version: link:../../packages/ai
+      '@jiugong/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
       '@jiugong/rules-core':
         specifier: workspace:*
         version: link:../../packages/rules-core
+      '@jiugong/server':
+        specifier: workspace:*
+        version: link:../../packages/server
     devDependencies:
       '@playwright/test':
         specifier: ^1.63.0
@@ -46,11 +52,52 @@ importers:
         specifier: ^3.2.4
         version: 3.2.7(@types/node@26.6.12)
 
+  packages/protocol:
+    dependencies:
+      '@jiugong/rules-core':
+        specifier: workspace:*
+        version: link:../rules-core
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.12
+        version: 26.6.12
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.4
+        version: 3.2.7(@types/node@26.6.12)
+
   packages/rules-core:
     devDependencies:
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.4
+        version: 3.2.7(@types/node@26.6.12)
+
+  packages/server:
+    dependencies:
+      '@jiugong/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      '@jiugong/rules-core':
+        specifier: workspace:*
+        version: link:../rules-core
+      ws:
+        specifier: ^8.23.2
+        version: 8.23.2
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.12
+        version: 26.6.12
+      '@types/ws':
+        specifier: ^8.18.1
+        version: 8.18.2
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
@@ -379,6 +426,9 @@ packages:
   '@types/node@26.6.12':
     resolution: {integrity: sha512-h66s0eBOU3ft10iH445vz5xkINr7pxStqYUwrKDsTPlSFX8cpr95NvPL7//EXRZSWHAS5lhQMp+sRWO5a3teXg==}
 
+  '@types/ws@8.18.2':
+    resolution: {integrity: sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w==}
+
   '@vitest/expect@3.2.7':
     resolution: {integrity: sha512-E8eBXaKibuvH2pSZErOjdVb5vF4PbKYcrnluBTYxEk1l/VhhwZg1kZQsdtjq+CsF5CFydf2Rdkz7jDHKSisi3w==}
 
@@ -640,6 +690,18 @@ packages:
     engines: {node: '>=8'}
     hasBin: true
 
+  ws@8.23.2:
+    resolution: {integrity: sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g==}
+    engines: {node: '>=10.0.0'}
+    peerDependencies:
+      bufferutil: ^4.0.1
+      utf-8-validate: '>=5.0.2'
+    peerDependenciesMeta:
+      bufferutil:
+        optional: true
+      utf-8-validate:
+        optional: true
+
 snapshots:
 
   '@esbuild/aix-ppc64@0.28.2':
@@ -816,6 +878,10 @@ snapshots:
   '@types/node@26.6.12':
     dependencies:
       undici-types: 8.9.0
+
+  '@types/ws@8.18.2':
+    dependencies:
+      '@types/node': 26.6.12
 
   '@vitest/expect@3.2.7':
     dependencies:
@@ -1096,3 +1162,5 @@ snapshots:
     dependencies:
       siginfo: 2.0.0
       stackback: 0.0.2
+
+  ws@8.23.2: {}
