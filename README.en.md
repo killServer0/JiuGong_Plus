@@ -99,6 +99,7 @@ JiuGong_Plus/
 | Cocos host | ⬜ To do |
 | AI opponent | ⬜ To do (core is already decoupled for it) |
 | Online play | ✅ Authoritative server + event sourcing + client re-verification |
+| Game saves | ✅ Export/import JSON, kernel replay validates bad saves |
 
 ## Run locally
 

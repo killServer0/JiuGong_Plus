@@ -92,7 +92,39 @@ restartBtn.className = 'jg-btn';
 restartBtn.textContent = '重新开始';
 restartBtn.setAttribute('data-testid', 'restart');
 
-controls.append(modeSelect, aiSideSelect, difficultySelect, serverInput, roomInput, nameInput, restartBtn);
+const exportBtn = document.createElement('button');
+exportBtn.id = 'export';
+exportBtn.type = 'button';
+exportBtn.className = 'jg-btn';
+exportBtn.textContent = '导出对局';
+exportBtn.setAttribute('data-testid', 'export-game');
+
+const importBtn = document.createElement('button');
+importBtn.id = 'import';
+importBtn.type = 'button';
+importBtn.className = 'jg-btn';
+importBtn.textContent = '导入对局';
+importBtn.setAttribute('data-testid', 'import-game');
+
+const importInput = document.createElement('input');
+importInput.id = 'import-file';
+importInput.type = 'file';
+importInput.accept = '.json,application/json';
+importInput.style.display = 'none';
+importInput.setAttribute('data-testid', 'import-file');
+
+controls.append(
+  modeSelect,
+  aiSideSelect,
+  difficultySelect,
+  serverInput,
+  roomInput,
+  nameInput,
+  restartBtn,
+  exportBtn,
+  importBtn,
+  importInput,
+);
 
 /** 按模式显示/隐藏相关控件 —— 联机模式下没有 AI，隐藏以免误导 */
 function syncControlVisibility(): void {
@@ -141,6 +173,64 @@ restartBtn.addEventListener('click', () => {
   controller.reset();
 });
 
+/** 导出：下载为 .json 文件 */
+exportBtn.addEventListener('click', () => {
+  const json = controller.exportGame();
+  const blob = new Blob([json], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  a.href = url;
+  a.download = `jiugong-${stamp}.json`;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  showNotice(`已导出 ${controller.getActionCount()} 步`);
+});
+
+/** 导入：选文件 → 内核复算校验 → 恢复局面 */
+importBtn.addEventListener('click', () => {
+  importInput.value = '';
+  importInput.click();
+});
+
+importInput.addEventListener('change', () => {
+  const file = importInput.files?.[0];
+  if (!file) return;
+
+  void file
+    .text()
+    .then((text) => {
+      const reason = controller.importGame(text);
+      showNotice(reason === null ? '导入成功' : `导入失败：${reason}`, reason !== null);
+    })
+    .catch((e: unknown) => {
+      showNotice(`读取文件失败：${e instanceof Error ? e.message : String(e)}`, true);
+    });
+});
+
+/** 短暂提示条 —— 避免用 alert 打断测试与体验 */
+let noticeTimer: number | null = null;
+function showNotice(text: string, isError = false): void {
+  let el = document.querySelector<HTMLDivElement>('.jg-notice');
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'jg-notice';
+    el.setAttribute('data-testid', 'notice');
+    app?.append(el);
+  }
+  el.textContent = text;
+  el.dataset['error'] = isError ? 'true' : 'false';
+  el.classList.add('jg-notice--visible');
+
+  if (noticeTimer !== null) window.clearTimeout(noticeTimer);
+  noticeTimer = window.setTimeout(() => {
+    el?.classList.remove('jg-notice--visible');
+    noticeTimer = null;
+  }, 2600);
+}
+
 // 暴露给浏览器端测试用（Playwright 通过 window 读取状态）
 declare global {
   interface Window {
@@ -150,6 +240,9 @@ declare global {
       isAiThinking: () => boolean;
       setMode: (mode: 'pvp' | 'pve' | 'online', difficulty?: string) => void;
       getOnlineStatus: () => string;
+      exportGame: () => string;
+      importGame: (json: string) => string | null;
+      getActionCount: () => number;
     };
   }
 }
@@ -164,4 +257,7 @@ window.__jiugong = {
     controller.setOptions(readOptions());
   },
   getOnlineStatus: () => controller.getOnlineStatus(),
+  exportGame: () => controller.exportGame(),
+  importGame: (json) => controller.importGame(json),
+  getActionCount: () => controller.getActionCount(),
 };

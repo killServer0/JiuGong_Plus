@@ -14,8 +14,11 @@ import {
   applyAction,
   awaitingDesignation,
   createInitialState,
+  exportSave,
   isOver,
+  parseSave,
   playableBoards,
+  stringifySave,
 } from '@jiugong/rules-core';
 import type {
   Action,
@@ -317,7 +320,15 @@ export class GameView {
       // ⚠️ 判断依据是**棋盘上有没有子**，不是 events 是否为空 ——
       //    联机模式下状态由服务器推送，events 可能为空但盘上已有子。
       const hasStones = this.state.cells.some((v) => v !== 0);
-      if (!hasStones && !this.root.querySelector('.jg-log-empty')) {
+
+      if (hasStones) {
+        // 盘上已有子（如导入存档）：**移除**可能残留的空态提示再返回，
+        // 否则会出现「明明走了棋，却还显示还没有落子」。
+        this.root.querySelector('.jg-log-empty')?.remove();
+        return;
+      }
+
+      if (!this.root.querySelector('.jg-log-empty')) {
         const empty = document.createElement('div');
         empty.className = 'jg-log-empty';
         empty.setAttribute('data-testid', 'log-empty');
@@ -409,6 +420,15 @@ export class GameController {
   private online: OnlineClient | null = null;
   /** 联机状态提示 */
   private onlineStatus = '';
+  /**
+   * 本局的动作历史。
+   *
+   * 只记动作不记状态 —— 状态可由内核确定性复算。
+   * 这是导出存档、以及将来做「悔棋」的唯一数据源。
+   */
+  private actionHistory: Action[] = [];
+  /** 对局开始时间（用于存档元信息） */
+  private startedAt = new Date().toISOString();
 
   constructor(root: HTMLElement, options?: Partial<GameOptions>) {
     this.options = {
@@ -439,12 +459,65 @@ export class GameController {
   reset(): void {
     this.cancelAi();
     this.state = createInitialState();
+    this.actionHistory = [];
+    this.startedAt = new Date().toISOString();
     this.view.render(this.state, []);
     if (this.options.mode === 'online') {
       this.connectOnline();
     } else {
       this.maybeTriggerAi();
     }
+  }
+
+  /** 本局已走的动作数（供测试与 UI 读取） */
+  getActionCount(): number {
+    return this.actionHistory.length;
+  }
+
+  /**
+   * 导出本局存档（JSON 字符串）。
+   *
+   * 只导出动作序列 —— 局面由内核复算，不存冗余状态。
+   */
+  exportGame(): string {
+    const save = exportSave(this.actionHistory, {
+      playerA: 'A',
+      playerB: this.options.mode === 'pve' ? `AI（${this.options.difficulty.name}）` : 'B',
+      startedAt: this.startedAt,
+      note:
+        this.options.mode === 'online'
+          ? `联机 · 房间 ${this.options.roomId ?? ''}`
+          : this.options.mode === 'pve'
+            ? '人机对战'
+            : '双人对战',
+    });
+    return stringifySave(save);
+  }
+
+  /**
+   * 导入存档并恢复到对应局面。
+   *
+   * 安全性：`parseSave` 会用内核完整重放一遍验证动作合法性，
+   * 坏存档在这里被拒绝，不会让界面进入非法局面。
+   *
+   * @returns 成功时返回 null，失败时返回原因
+   */
+  importGame(json: string): string | null {
+    const result = parseSave(json);
+    if (!result.ok) return result.reason;
+
+    // 导入意味着接管当前局面 —— 先退出 AI / 联机，避免它们继续写入
+    this.cancelAi();
+    if (this.options.mode === 'online') {
+      this.online?.disconnect();
+      this.online = null;
+    }
+
+    this.actionHistory = [...result.save.actions];
+    this.startedAt = result.save.meta.startedAt ?? new Date().toISOString();
+    this.state = result.record.final;
+    this.view.render(this.state, []);
+    return null;
   }
 
   /** 联机客户端（测试可读） */
@@ -526,6 +599,9 @@ export class GameController {
     try {
       const result = applyAction(this.state, action);
       this.state = result.state;
+      // 只有**内核接受**的动作才进历史。
+      // 非法动作在 catch 里被丢弃，历史因此始终可重放。
+      this.actionHistory.push(action);
       this.view.render(this.state, result.events);
     } catch {
       // 非法动作：静默忽略（UI 已通过 disabled / 高亮表达可落点范围）

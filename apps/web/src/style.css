@@ -401,4 +401,34 @@ button.jg-btn:focus-visible {
 .jg-input:focus-visible {
   outline: 3px solid var(--jg-select);
   outline-offset: 2px;
+}﻿
+/* ---------- 操作提示条 ---------- */
+.jg-notice {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%) translateY(8px);
+  padding: 10px 18px;
+  border-radius: 10px;
+  border: 1px solid var(--jg-line);
+  background: var(--jg-surface);
+  color: var(--jg-ink);
+  font-size: 14px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 12%);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease;
+  z-index: 20;
+}
+
+.jg-notice--visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.jg-notice[data-error='true'] {
+  border-color: #c0392b;
+  color: #c0392b;
 }

@@ -11,6 +11,8 @@
 | 交差前跑通全部测试并附截图 | `pnpm test` + `pnpm --filter @jiugong/web test:e2e`（截图落在 `apps/web/screenshots/`） |
 | 规则判定只能写在 `packages/rules-core`，视图层不许有规则逻辑 | 架构约定 + `apps/web` 不 import 引擎、内核零依赖 |
 | 改了内核必须同时更新场景测试 | `packages/rules-core/tests/scenarios.test.ts`（33 例逐条对齐 R 编号） |
+| 存档格式改动必须提升 `RULES_VERSION` | `packages/rules-core/src/replay.ts` 顶部常量 |
+| 存档测试必须覆盖「坏存档被拒」 | `packages/rules-core/tests/save.test.ts` + `mutation-save.test.ts` |
 | 测试全绿不等于测试有效 | `packages/rules-core/tests/mutation.test.ts`（8 变异）+ `apps/web/tests/e2e/effectiveness.spec.ts`（4 注入） |
 | 两份实现必须独立 | `packages/rules-core/tests/python_oracle.py` 不 import 仓库里的 Python 版 |
 | 改了内核必须同步跨语言差分 | `pnpm test:diff`（TS vs Python 逐手比对） |
@@ -125,7 +127,7 @@ pnpm install
 
 pnpm --filter @jiugong/rules-core typecheck   # 内核类型检查
 pnpm test:rules                               # 33 例场景
-pnpm test:mutation                            # 8 变异（验证测试有效性）
+pnpm test:mutation                            # 17 变异（内核 8 + 存档 7 + 基线 2）
 pnpm test:diff                                # 跨语言差分（需 Python）
 
 pnpm --filter @jiugong/ai typecheck            # AI 类型检查
@@ -136,7 +138,7 @@ pnpm --filter @jiugong/protocol test          # 13 例协议/复算校验
 pnpm --filter @jiugong/server test            # 20 例房间逻辑 + 端到端
 
 pnpm --filter @jiugong/web typecheck          # Web 类型检查
-pnpm --filter @jiugong/web test:e2e           # 27 例浏览器验收（含联机）
+pnpm --filter @jiugong/web test:e2e           # 36 例浏览器验收（含联机、存档）
 pnpm --filter @jiugong/web dev                # 本地起服务（:5180）
 ```
 
