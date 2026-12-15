@@ -35,6 +35,9 @@ importers:
       vite:
         specifier: ^7.1.5
         version: 7.3.8(@types/node@26.6.12)
+      vitest:
+        specifier: ^3.2.4
+        version: 3.2.7(@types/node@26.6.12)
 
   packages/ai:
     dependencies:

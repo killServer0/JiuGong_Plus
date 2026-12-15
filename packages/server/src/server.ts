@@ -8,8 +8,8 @@
  */
 
 import { WebSocketServer, type WebSocket } from 'ws';
-import type { Server } from 'node:http';
 import { createServer } from 'node:http';
+import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import {
   PROTOCOL_VERSION,
   SPECTATOR_SEAT,
@@ -21,8 +21,15 @@ import {
   type ServerMessage,
 } from '@jiugong/protocol';
 import type { Player } from '@jiugong/rules-core';
+import { RECORD_FORMAT_VERSION, RULES_VERSION } from '@jiugong/rules-core';
 import { createInitialState, replayToFinal } from '@jiugong/rules-core';
-import { DEFAULT_MAX_ARCHIVED, SNAPSHOT_VERSION, type RoomSnapshot, type RoomStore } from './store.js';
+import {
+  DEFAULT_MAX_ARCHIVED,
+  SNAPSHOT_VERSION,
+  summarize,
+  type RoomSnapshot,
+  type RoomStore,
+} from './store.js';
 import {
   actionsSince,
   createRoom,
@@ -79,24 +86,121 @@ export class GameServer {
     this.maxSpectators = options.maxSpectators ?? DEFAULT_MAX_SPECTATORS;
     this.maxArchived = options.maxArchived ?? DEFAULT_MAX_ARCHIVED;
     this.httpServer = createServer((req, res) => {
-      if (req.url === '/health') {
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(
-          JSON.stringify({
-            ok: true,
-            rooms: this.rooms.size,
-            clients: this.clients.size,
-            persistent: this.store !== null,
-          }),
-        );
-        return;
-      }
-      res.writeHead(404);
-      res.end();
+      void this.handleHttp(req, res);
     });
 
     this.wss = new WebSocketServer({ server: this.httpServer });
     this.wss.on('connection', (socket) => this.onConnection(socket));
+  }
+
+  /**
+   * HTTP 接口。
+   *
+   * 只读、无鉴权 —— 归档是公开战绩，不含任何隐私信息。
+   * 但**不接受客户端指定文件路径**：roomId 一律走 store 的清洗逻辑。
+   */
+  private async handleHttp(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const url = new URL(req.url ?? '/', 'http://localhost');
+
+    const json = (code: number, body: unknown): void => {
+      const payload = JSON.stringify(body);
+      res.writeHead(code, {
+        'content-type': 'application/json; charset=utf-8',
+        // 允许浏览器直接 fetch（客户端开发时端口不同）
+        'access-control-allow-origin': '*',
+        'cache-control': 'no-store',
+      });
+      res.end(payload);
+    };
+
+    try {
+      // 健康检查
+      if (url.pathname === '/health') {
+        json(200, {
+          ok: true,
+          rooms: this.rooms.size,
+          clients: this.clients.size,
+          persistent: this.store !== null,
+          maxSpectators: this.maxSpectators,
+          maxArchived: this.maxArchived,
+        });
+        return;
+      }
+
+      // 归档列表
+      if (url.pathname === '/archive') {
+        if (!this.store) {
+          json(200, { ok: true, persistent: false, archives: [] });
+          return;
+        }
+
+        const all = await this.store.loadArchived();
+        const summaries = all.map(summarize);
+
+        // 按时间倒序（最新的在前）
+        summaries.sort((a, b) => (Date.parse(b.playedAt) || 0) - (Date.parse(a.playedAt) || 0));
+
+        // 支持 limit 参数，默认 50，上限 200 —— 防止一次拉爆
+        const rawLimit = url.searchParams.get('limit');
+        const limit = Math.max(
+          0,
+          Math.min(200, rawLimit === null ? DEFAULT_MAX_ARCHIVED : Number(rawLimit) || 0),
+        );
+
+        json(200, {
+          ok: true,
+          persistent: true,
+          total: summaries.length,
+          archives: summaries.slice(0, limit),
+        });
+        return;
+      }
+
+      // 单场归档（完整存档，可直接导入客户端回放）
+      if (url.pathname.startsWith('/archive/')) {
+        if (!this.store) {
+          json(404, { ok: false, reason: '服务端未启用持久化' });
+          return;
+        }
+
+        const roomId = decodeURIComponent(url.pathname.slice('/archive/'.length));
+        if (!roomId) {
+          json(400, { ok: false, reason: '缺少 roomId' });
+          return;
+        }
+
+        const snap = await this.store.load(roomId);
+        if (!snap) {
+          json(404, { ok: false, reason: '找不到这场对局' });
+          return;
+        }
+
+        // 转成与客户端存档格式一致的结构，前端可直接喂给 importSave
+        json(200, {
+          ok: true,
+          roomId: snap.roomId,
+          seat1: snap.seat1?.name || snap.seat1?.playerId || null,
+          seat2: snap.seat2?.name || snap.seat2?.playerId || null,
+          finished: snap.finished,
+          save: {
+            version: RECORD_FORMAT_VERSION,
+            rulesVersion: RULES_VERSION,
+            meta: {
+              playerA: snap.seat1?.name || 'A',
+              playerB: snap.seat2?.name || 'B',
+              startedAt: snap.savedAt,
+              note: `归档 · ${snap.roomId}`,
+            },
+            actions: snap.actions,
+          },
+        });
+        return;
+      }
+
+      json(404, { ok: false, reason: '未知路径' });
+    } catch (e: unknown) {
+      json(500, { ok: false, reason: e instanceof Error ? e.message : String(e) });
+    }
   }
 
   /**

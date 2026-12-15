@@ -94,7 +94,7 @@ describe('MemoryRoomStore 归档清理', () => {
     }
 
     // 归档只剩最新的 2 场
-    const remaining = (await store.loadAll()).filter((s) => s.finished);
+    const remaining = await store.loadArchived();
     expect(remaining.length).toBe(2);
     expect(remaining.map((s) => s.roomId).sort()).toEqual(['done-3', 'done-4']);
   });
@@ -105,7 +105,7 @@ describe('MemoryRoomStore 归档清理', () => {
     await store.save(makeSnapshot('b', { finished: true }));
 
     expect(await store.pruneArchived(5)).toBe(0);
-    expect((await store.loadAll()).length).toBe(2);
+    expect((await store.loadArchived()).length).toBe(2);
   });
 
   it('maxKeep 为 0 时清空全部归档，但保留进行中的', async () => {
@@ -115,9 +115,12 @@ describe('MemoryRoomStore 归档清理', () => {
 
     expect(await store.pruneArchived(0)).toBe(1);
 
-    const left = await store.loadAll();
-    expect(left.length).toBe(1);
-    expect(left[0]!.roomId).toBe('live');
+    // 归档被清空
+    expect((await store.loadArchived()).length).toBe(0);
+    // 进行中的还在
+    const live = await store.loadAll();
+    expect(live.length).toBe(1);
+    expect(live[0]!.roomId).toBe('live');
   });
 
   it('按 savedAt 从旧到新删', async () => {
@@ -128,7 +131,7 @@ describe('MemoryRoomStore 归档清理', () => {
 
     await store.pruneArchived(1);
 
-    const left = await store.loadAll();
+    const left = await store.loadArchived();
     expect(left.length).toBe(1);
     expect(left[0]!.roomId, '应保留最新的').toBe('new');
   });
@@ -139,7 +142,7 @@ describe('MemoryRoomStore 归档清理', () => {
 
     expect(await store.pruneArchived(-1)).toBe(0);
     expect(await store.pruneArchived(Number.NaN)).toBe(0);
-    expect((await store.loadAll()).length).toBe(1);
+    expect((await store.loadArchived()).length).toBe(1);
   });
 });
 

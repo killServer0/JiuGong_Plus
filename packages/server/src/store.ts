@@ -44,6 +44,45 @@ export interface RoomSnapshot {
 /** 归档上限默认值：保留最近多少场已结束对局 */
 export const DEFAULT_MAX_ARCHIVED = 50;
 
+/**
+ * 归档摘要 —— 列表页用。
+ *
+ * 不含动作流与完整状态：50 场对局每场几十步，全量返回会让列表接口
+ * 变成几百 KB 的响应。列表只需要「哪一场、谁下的、走了几步、谁赢了」。
+ */
+export interface ArchiveSummary {
+  readonly roomId: RoomId;
+  /** 座位 1 的玩家名（无则 null） */
+  readonly seat1: string | null;
+  /** 座位 2 的玩家名（无则 null） */
+  readonly seat2: string | null;
+  /** 总步数 */
+  readonly moveCount: number;
+  /** 终局状态 */
+  readonly status: GameState['status'];
+  /** 获胜方（和棋/未完则为 null） */
+  readonly winner: 1 | 2 | null;
+  /** 首手时间（最早的 savedAt，近似对局开始） */
+  readonly playedAt: string;
+}
+
+/** 从快照生成摘要 */
+export function summarize(snapshot: RoomSnapshot): ArchiveSummary {
+  const st = snapshot.state;
+  // 内核的 `winner` 只在分出胜负时有值；和棋/未完为 null
+  const winner = st.winner === 1 || st.winner === 2 ? st.winner : null;
+
+  return {
+    roomId: snapshot.roomId,
+    seat1: snapshot.seat1?.name || snapshot.seat1?.playerId || null,
+    seat2: snapshot.seat2?.name || snapshot.seat2?.playerId || null,
+    moveCount: snapshot.actions.length,
+    status: st.status,
+    winner,
+    playedAt: snapshot.savedAt,
+  };
+}
+
 /** 当前快照格式版本 */
 export const SNAPSHOT_VERSION = 1;
 
@@ -61,6 +100,13 @@ export interface RoomStore {
    * @returns 实际删除的数量
    */
   pruneArchived(maxKeep: number): Promise<number>;
+  /**
+   * 读取全部归档。
+   *
+   * 与 `loadAll` 分开：`loadAll` 只给「进行中」的房间（启动恢复用），
+   * 归档是历史战绩，不应该被恢复到内存里。
+   */
+  loadArchived(): Promise<RoomSnapshot[]>;
 }
 
 /** 房间 id 转成安全文件名（防止路径穿越） */
@@ -257,12 +303,27 @@ export class MemoryRoomStore implements RoomStore {
     return this.data.get(roomId) ?? null;
   }
 
+  /**
+   * 只返回**进行中**的房间，与 FileRoomStore 的语义保持一致。
+   *
+   * ⚠️ 这里曾经返回全部快照（含已结束的），导致：
+   *   - 启动恢复把几百场历史对局也读进内存
+   *   - 玩家连上来会看到「已经结束的对局」
+   *
+   * 语义不一致比实现错误更隐蔽 —— FileRoomStore 因为目录分离「碰巧」是对的，
+   * 而 MemoryRoomStore 在测试里表现出的行为与生产不同。
+   */
   async loadAll(): Promise<RoomSnapshot[]> {
-    return [...this.data.values()];
+    return [...this.data.values()].filter((s) => !s.finished);
   }
 
   async remove(roomId: RoomId): Promise<void> {
     this.data.delete(roomId);
+  }
+
+  /** 与 FileRoomStore 语义一致：只返回已结束的 */
+  async loadArchived(): Promise<RoomSnapshot[]> {
+    return [...this.data.values()].filter((s) => s.finished);
   }
 
   /** 与 FileRoomStore 语义一致：只清已结束的，进行中的永不动 */

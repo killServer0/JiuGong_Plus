@@ -5,6 +5,7 @@
 import './style.css';
 import { GameController } from './view.js';
 import { ReplayPlayer } from './replay.js';
+import { ArchiveBrowser } from './archive.js';
 import { parseSave } from '@jiugong/rules-core';
 import type { Action } from '@jiugong/rules-core';
 import { DIFFICULTIES } from '@jiugong/ai';
@@ -138,6 +139,13 @@ spectatorText.textContent = '观战';
 
 spectatorWrap.append(spectatorCheck, spectatorText);
 
+const archiveBtn = document.createElement('button');
+archiveBtn.id = 'archive';
+archiveBtn.type = 'button';
+archiveBtn.className = 'jg-btn';
+archiveBtn.textContent = '历史对局';
+archiveBtn.setAttribute('data-testid', 'archive-open');
+
 const replayFileBtn = document.createElement('button');
 replayFileBtn.id = 'replay-file';
 replayFileBtn.type = 'button';
@@ -172,6 +180,7 @@ controls.append(
   exportBtn,
   replayBtn,
   replayFileBtn,
+  archiveBtn,
   importBtn,
   importInput,
   replayFileInput,
@@ -204,6 +213,11 @@ const replayHost = document.createElement('div');
 replayHost.className = 'jg-replay-host';
 replayHost.style.display = 'none';
 app.append(replayHost);
+
+const archiveHost = document.createElement('div');
+archiveHost.className = 'jg-archive-host';
+archiveHost.style.display = 'none';
+app.append(archiveHost);
 
 const controller = new GameController(boardHost, {
   onStateChange: () => syncUndoButton(),
@@ -305,6 +319,40 @@ function openCurrentGameReplay(): void {
   }
   openReplay(actions, '本局回放');
 }
+
+/** 当前归档浏览器（null = 未打开） */
+let archiveBrowser: ArchiveBrowser | null = null;
+
+/** 打开历史对局：需要连上服务器才有归档 */
+function openArchive(): void {
+  const serverUrl = serverInput.value.trim();
+  if (!serverUrl) {
+    showNotice('请先填写服务器地址', true);
+    return;
+  }
+
+  boardHost.style.display = 'none';
+  replayHost.style.display = 'none';
+  archiveHost.style.display = '';
+  controls.style.display = 'none';
+
+  archiveBrowser?.destroy();
+  archiveBrowser = new ArchiveBrowser(archiveHost, serverUrl, {
+    onClose: () => closeArchive(),
+  });
+  void archiveBrowser.refresh();
+}
+
+/** 关闭历史对局 */
+function closeArchive(): void {
+  archiveBrowser?.destroy();
+  archiveBrowser = null;
+  archiveHost.style.display = 'none';
+  boardHost.style.display = '';
+  controls.style.display = '';
+}
+
+archiveBtn.addEventListener('click', () => openArchive());
 
 /** 关闭回放：恢复对局区 */
 function closeReplay(): void {
@@ -408,6 +456,8 @@ declare global {
       openReplay: () => void;
       openReplayFromJson: (json: string) => string | null;
       isSpectating: () => boolean;
+      openArchive: () => void;
+      closeArchive: () => void;
       setSpectator: (on: boolean) => void;
     };
   }
@@ -432,6 +482,8 @@ window.__jiugong = {
   getActions: () => controller.getActions(),
   openReplay: () => openCurrentGameReplay(),
   isSpectating: () => controller.isSpectating(),
+  openArchive: () => openArchive(),
+  closeArchive: () => closeArchive(),
   setSpectator: (on: boolean) => {
     spectatorCheck.checked = on;
   },
