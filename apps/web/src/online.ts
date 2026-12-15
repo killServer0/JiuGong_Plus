@@ -43,6 +43,8 @@ export interface ClientCallbacks {
   onRejected?: (reason: string) => void;
   /** 对手在线状态变化 */
   onOpponent?: (online: boolean) => void;
+  /** 观战者名册变化 */
+  onSpectators?: (spectators: readonly PlayerId[]) => void;
   /** 收到新动作（可用于动画） */
   onAction?: (action: RecordedAction) => void;
   /** 复算与服务器不一致 */
@@ -75,6 +77,8 @@ export class OnlineClient {
   private closedByUser = false;
   /** 是否以观战者身份加入 */
   private readonly spectator: boolean;
+  /** 当前观战者名册（来自服务器广播） */
+  private spectators: readonly PlayerId[] = [];
 
   /** 重连退避上限（毫秒） */
   private static readonly MAX_BACKOFF = 15_000;
@@ -104,6 +108,11 @@ export class OnlineClient {
   /** 是否为观战者 */
   isSpectator(): boolean {
     return this.spectator;
+  }
+
+  /** 当前观战者名册 */
+  getSpectators(): readonly PlayerId[] {
+    return this.spectators;
   }
 
   /** 当前连接状态 */
@@ -276,6 +285,8 @@ export class OnlineClient {
     switch (msg.type) {
       case 'welcome': {
         this.yourSeat = msg.room.yourSeat;
+        this.spectators = msg.room.spectators;
+        this.cb.onSpectators?.(msg.room.spectators);
         this.actions.length = 0;
         this.actions.push(...msg.actions);
         this.nextSeq = msg.actions.length;
@@ -312,6 +323,12 @@ export class OnlineClient {
 
       case 'opponent': {
         this.cb.onOpponent?.(msg.online);
+        break;
+      }
+
+      case 'spectators': {
+        this.spectators = msg.spectators;
+        this.cb.onSpectators?.(msg.spectators);
         break;
       }
 

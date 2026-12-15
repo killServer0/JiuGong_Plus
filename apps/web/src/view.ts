@@ -93,6 +93,8 @@ export class GameView {
   private aiThinking = false;
   /** 联机状态条 */
   private onlineEl: HTMLDivElement | null = null;
+  /** 观战者数量提示 */
+  private spectatorEl: HTMLDivElement | null = null;
 
   constructor(root: HTMLElement, private readonly cb: ViewCallbacks) {
     this.root = root;
@@ -277,6 +279,27 @@ export class GameView {
       el.classList.toggle('jg-sub--selectable', choosing && legal.has(board));
       el.dataset['owner'] = String(owner);
     }
+  }
+
+  /**
+   * 显示观战者数量。
+   *
+   * 只显示数量不列名字：联机房间可能有很多观战者，列出来会挤爆状态条。
+   */
+  setSpectatorCount(count: number): void {
+    if (count <= 0) {
+      this.spectatorEl?.remove();
+      this.spectatorEl = null;
+      return;
+    }
+
+    if (!this.spectatorEl) {
+      this.spectatorEl = document.createElement('div');
+      this.spectatorEl.className = 'jg-spectators';
+      this.spectatorEl.setAttribute('data-testid', 'spectator-count');
+      this.root.insertBefore(this.spectatorEl, this.statusEl);
+    }
+    this.spectatorEl.textContent = `${count} 人观战`;
   }
 
   /** 联机状态提示（显示在状态条上方） */
@@ -657,6 +680,10 @@ export class GameController {
       },
       onOpponent: (online) => {
         this.view.addLog('info', online ? '对手已上线' : '对手已离线');
+      },
+      onSpectators: (spectators) => {
+        // 观战者数量显示在状态条上（不写进走子记录，避免刷屏）
+        this.view.setSpectatorCount(spectators.length);
       },
       onDiverged: (detail) => {
         this.view.addLog('error', '状态分歧：' + detail);

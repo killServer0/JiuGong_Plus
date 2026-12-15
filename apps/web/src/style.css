@@ -555,3 +555,15 @@ button.jg-btn:focus-visible {
   accent-color: var(--jg-select);
   cursor: pointer;
 }
+
+/* ---------- 观战者数量 ---------- */
+.jg-spectators {
+  width: 100%;
+  padding: 5px 12px;
+  border-radius: 8px;
+  border: 1px dashed var(--jg-line);
+  background: var(--jg-surface);
+  color: var(--jg-muted);
+  font-size: 12px;
+  text-align: center;
+}

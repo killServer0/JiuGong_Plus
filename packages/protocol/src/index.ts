@@ -110,6 +110,17 @@ export type ServerMessage =
       readonly type: 'opponent';
       readonly playerId: PlayerId;
       readonly online: boolean;
+    }
+  | {
+      /**
+       * 观战者名册变化。
+       *
+       * 单独一条消息，而不是塞进 `state`：
+       * 观战者进出与对局状态无关，混在一起会让客户端误以为局面变了。
+       */
+      readonly type: 'spectators';
+      readonly roomId: RoomId;
+      readonly spectators: readonly PlayerId[];
     };
 
 /** 带序号的动作（重放时按 seq 顺序应用） */
@@ -229,6 +240,8 @@ export function isServerMessage(v: unknown): v is ServerMessage {
       return typeof v['message'] === 'string';
     case 'opponent':
       return typeof v['playerId'] === 'string' && typeof v['online'] === 'boolean';
+    case 'spectators':
+      return typeof v['roomId'] === 'string' && Array.isArray(v['spectators']);
     default:
       return false;
   }
