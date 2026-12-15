@@ -16,6 +16,9 @@
     "test:mutation": "pnpm --filter @jiugong/rules-core test:mutation",
     "test:diff": "pnpm --filter @jiugong/rules-core test:diff",
     "smoke": "pnpm --filter @jiugong/server smoke",
-    "test:all": "pnpm -r test && pnpm --filter @jiugong/web test:e2e"
+    "test:all": "pnpm -r test && pnpm --filter @jiugong/web test:e2e",
+    "verify:goal": "node scripts/verify-goal.mjs",
+    "cocos:build": "node scripts/build-cocos.mjs",
+    "cocos:sync": "node scripts/sync-core.mjs"
   }
 }
