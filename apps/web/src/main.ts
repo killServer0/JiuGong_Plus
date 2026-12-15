@@ -5,6 +5,8 @@
 import './style.css';
 import { GameController } from './view.js';
 import { ReplayPlayer } from './replay.js';
+import { parseSave } from '@jiugong/rules-core';
+import type { Action } from '@jiugong/rules-core';
 import { DIFFICULTIES } from '@jiugong/ai';
 import type { Player } from '@jiugong/rules-core';
 
@@ -121,12 +123,26 @@ replayBtn.className = 'jg-btn';
 replayBtn.textContent = '回放本局';
 replayBtn.setAttribute('data-testid', 'replay-open');
 
+const replayFileBtn = document.createElement('button');
+replayFileBtn.id = 'replay-file';
+replayFileBtn.type = 'button';
+replayFileBtn.className = 'jg-btn';
+replayFileBtn.textContent = '打开存档回放';
+replayFileBtn.setAttribute('data-testid', 'replay-open-file');
+
 const importInput = document.createElement('input');
 importInput.id = 'import-file';
 importInput.type = 'file';
 importInput.accept = '.json,application/json';
 importInput.style.display = 'none';
 importInput.setAttribute('data-testid', 'import-file');
+
+/** 存档回放用的文件选择（与「导入对局」分开：回放不改动当前对局） */
+const replayFileInput = document.createElement('input');
+replayFileInput.type = 'file';
+replayFileInput.accept = '.json,application/json';
+replayFileInput.style.display = 'none';
+replayFileInput.setAttribute('data-testid', 'replay-file-input');
 
 controls.append(
   modeSelect,
@@ -139,8 +155,10 @@ controls.append(
   undoBtn,
   exportBtn,
   replayBtn,
+  replayFileBtn,
   importBtn,
   importInput,
+  replayFileInput,
 );
 
 /** 按模式显示/隐藏相关控件 —— 联机模式下没有 AI，隐藏以免误导 */
@@ -233,22 +251,32 @@ exportBtn.addEventListener('click', () => {
 /** 当前回放器（null = 未打开） */
 let replayPlayer: ReplayPlayer | null = null;
 
-/** 打开回放：隐藏对局区，显示回放面板 */
-function openReplay(): void {
-  const actions = controller.getActions();
-  if (actions.length === 0) {
-    showNotice('本局还没有落子，无法回放', true);
-    return;
-  }
-
+/**
+ * 打开回放面板。
+ *
+ * @param actions 要回放的动作序列
+ * @param title   面板标题（区分「本局」与「存档」）
+ */
+function openReplay(actions: readonly Action[], title = '对局回放'): void {
   boardHost.style.display = 'none';
   replayHost.style.display = '';
   controls.style.display = 'none';
 
   replayPlayer = new ReplayPlayer(replayHost, {
     onClose: () => closeReplay(),
+    title,
   });
   replayPlayer.load(actions);
+}
+
+/** 「回放本局」：需要至少走了一步 */
+function openCurrentGameReplay(): void {
+  const actions = controller.getActions();
+  if (actions.length === 0) {
+    showNotice('本局还没有落子，无法回放', true);
+    return;
+  }
+  openReplay(actions, '本局回放');
 }
 
 /** 关闭回放：恢复对局区 */
@@ -260,7 +288,32 @@ function closeReplay(): void {
   controls.style.display = '';
 }
 
-replayBtn.addEventListener('click', () => openReplay());
+replayBtn.addEventListener('click', () => openCurrentGameReplay());
+
+/** 打开存档回放：只读存档、**不改动当前对局** */
+replayFileBtn.addEventListener('click', () => {
+  replayFileInput.value = '';
+  replayFileInput.click();
+});
+
+replayFileInput.addEventListener('change', () => {
+  const file = replayFileInput.files?.[0];
+  if (!file) return;
+
+  void file
+    .text()
+    .then((text) => {
+      const result = parseSave(text);
+      if (!result.ok) {
+        showNotice(`存档无法回放：${result.reason}`, true);
+        return;
+      }
+      openReplay(result.save.actions, `存档回放${file.name ? ' · ' + file.name : ''}`);
+    })
+    .catch((e: unknown) => {
+      showNotice(`读取文件失败：${e instanceof Error ? e.message : String(e)}`, true);
+    });
+});
 
 /** 导入：选文件 → 内核复算校验 → 恢复局面 */
 importBtn.addEventListener('click', () => {
@@ -326,6 +379,7 @@ declare global {
       getOnlineClient: () => unknown;
       getActions: () => unknown[];
       openReplay: () => void;
+      openReplayFromJson: (json: string) => string | null;
     };
   }
 }
@@ -347,5 +401,11 @@ window.__jiugong = {
   canUndo: () => controller.canUndo(),
   getOnlineClient: () => controller.getOnlineClient(),
   getActions: () => controller.getActions(),
-  openReplay: () => openReplay(),
+  openReplay: () => openCurrentGameReplay(),
+  openReplayFromJson: (json: string) => {
+    const r = parseSave(json);
+    if (!r.ok) return r.reason;
+    openReplay(r.save.actions, '存档回放');
+    return null;
+  },
 };

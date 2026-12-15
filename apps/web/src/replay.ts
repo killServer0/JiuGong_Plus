@@ -31,6 +31,8 @@ const SPEEDS: readonly { label: string; ms: number }[] = [
 export interface ReplayPlayerOptions {
   /** 关闭回放时回调 */
   readonly onClose?: (() => void) | undefined;
+  /** 面板标题（区分「本局」与「存档」） */
+  readonly title?: string | undefined;
 }
 
 /**
@@ -175,7 +177,7 @@ export class ReplayPlayer {
     head.className = 'jg-replay-head';
 
     const title = document.createElement('strong');
-    title.textContent = '对局回放';
+    title.textContent = this.opts.title ?? '对局回放';
 
     this.stepLabelEl = document.createElement('span');
     this.stepLabelEl.className = 'jg-replay-step';
