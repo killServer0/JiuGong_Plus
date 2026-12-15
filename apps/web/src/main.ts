@@ -133,9 +133,10 @@ const spectatorCheck = document.createElement('input');
 spectatorCheck.type = 'checkbox';
 spectatorCheck.id = 'spectator';
 spectatorCheck.setAttribute('data-testid', 'spectator-toggle');
+spectatorCheck.title = '不勾选表示想上桌；满座时会自动转观战';
 
 const spectatorText = document.createElement('span');
-spectatorText.textContent = '观战';
+spectatorText.textContent = '只想观战';
 
 spectatorWrap.append(spectatorCheck, spectatorText);
 
@@ -145,6 +146,15 @@ archiveBtn.type = 'button';
 archiveBtn.className = 'jg-btn';
 archiveBtn.textContent = '历史对局';
 archiveBtn.setAttribute('data-testid', 'archive-open');
+
+/** 上桌 / 离桌（联机时可用） */
+const seatBtn = document.createElement('button');
+seatBtn.id = 'seat-toggle';
+seatBtn.type = 'button';
+seatBtn.className = 'jg-btn';
+seatBtn.textContent = '上桌';
+seatBtn.setAttribute('data-testid', 'seat-toggle');
+seatBtn.style.display = 'none';
 
 const replayFileBtn = document.createElement('button');
 replayFileBtn.id = 'replay-file';
@@ -175,6 +185,7 @@ controls.append(
   roomInput,
   nameInput,
   spectatorWrap,
+  seatBtn,
   restartBtn,
   undoBtn,
   exportBtn,
@@ -220,11 +231,25 @@ archiveHost.style.display = 'none';
 app.append(archiveHost);
 
 const controller = new GameController(boardHost, {
-  onStateChange: () => syncUndoButton(),
+  onStateChange: () => {
+    syncUndoButton();
+    syncSeatButton();
+  },
+  onRoleChange: (role, downgraded) => {
+    if (downgraded) {
+      showNotice('座位已满，已自动转为观战。等人离桌后可以点「上桌」', true);
+    } else if (role === 'spectator') {
+      showNotice('已进入观战');
+    } else {
+      showNotice('已上桌');
+    }
+    syncSeatButton();
+  },
 });
 
 // 初始同步一次按钮状态（此时 controller 已就绪）
 syncUndoButton();
+syncSeatButton();
 
 /** 读控件值 */
 function readOptions() {
@@ -254,6 +279,50 @@ for (const el of [
     controller.setOptions(readOptions());
   });
 }
+
+/**
+ * 座位按钮：根据当前角色切换文案与行为。
+ *
+ * - 观战者 + 有空座 → 「上桌」
+ * - 观战者 + 满座   → 「上桌」禁用（等别人离桌）
+ * - 坐在座位上     → 「离桌」
+ */
+function syncSeatButton(): void {
+  const client = controller.getOnlineClient();
+  const online = controller.getMode() === 'online';
+
+  if (!online || !client) {
+    seatBtn.style.display = 'none';
+    return;
+  }
+
+  seatBtn.style.display = '';
+  const role = client.getRole();
+  const isSeated = role === 'seat1' || role === 'seat2';
+
+  if (isSeated) {
+    seatBtn.textContent = '离桌';
+    seatBtn.disabled = false;
+    seatBtn.dataset['action'] = 'stand';
+  } else {
+    seatBtn.textContent = '上桌';
+    seatBtn.disabled = !client.hasFreeSeat();
+    seatBtn.dataset['action'] = 'sit';
+  }
+}
+
+seatBtn.addEventListener('click', () => {
+  const client = controller.getOnlineClient();
+  if (!client) return;
+
+  if (seatBtn.dataset['action'] === 'stand') {
+    client.stand();
+    showNotice('已离桌，转为观战');
+  } else {
+    client.sit();
+    showNotice('正在上桌…');
+  }
+});
 
 restartBtn.addEventListener('click', () => {
   controller.reset();
@@ -456,6 +525,10 @@ declare global {
       openReplay: () => void;
       openReplayFromJson: (json: string) => string | null;
       isSpectating: () => boolean;
+      getRole: () => string | null;
+      hasFreeSeat: () => boolean;
+      sit: () => void;
+      stand: () => void;
       openArchive: () => void;
       closeArchive: () => void;
       setSpectator: (on: boolean) => void;
@@ -482,6 +555,10 @@ window.__jiugong = {
   getActions: () => controller.getActions(),
   openReplay: () => openCurrentGameReplay(),
   isSpectating: () => controller.isSpectating(),
+  getRole: () => controller.getOnlineClient()?.getRole() ?? null,
+  hasFreeSeat: () => controller.getOnlineClient()?.hasFreeSeat() ?? false,
+  sit: () => controller.getOnlineClient()?.sit(),
+  stand: () => controller.getOnlineClient()?.stand(),
   openArchive: () => openArchive(),
   closeArchive: () => closeArchive(),
   setSpectator: (on: boolean) => {

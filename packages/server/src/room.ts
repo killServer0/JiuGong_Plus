@@ -18,7 +18,8 @@ import type { PlayerId, RecordedAction, RoomId } from '@jiugong/protocol';
 /** 房间里的一个座位 */
 export interface Seat {
   readonly playerId: PlayerId;
-  readonly name: string;
+  /** 显示名。可写 —— 玩家重连时可能改昵称 */
+  name: string;
   /** 当前在线 */
   online: boolean;
 }
@@ -138,6 +139,196 @@ export function spectatorIds(room: Room): PlayerId[] {
  */
 export function spectatorNames(room: Room): string[] {
   return [...room.spectators.values()].map((s) => s.name || s.playerId);
+}
+
+/* ------------------------------------------------------------------ *
+ * 房间成员机制（YGOMobile 式）
+ *
+ * 与旧的「join 时一次性定身份」不同，这里是**动态座位**：
+ *   - 进房时声明意图（想打 / 只想看）
+ *   - 想打但满座 → 自动转观战，不把人挡在门外
+ *   - 观战者看到空座可以随时上桌
+ *   - 坐着的人可以让出座位观战（换人接手）
+ *
+ * 为什么这样设计：房号机制下，玩家是先连着房间再决定干什么的。
+ * 若在 join 时就固定身份，满座的人只能重连 —— 体验很差。
+ * ------------------------------------------------------------------ */
+
+/** 进入房间的意图（与 protocol 的 JoinRole 对应，这里不依赖 protocol 类型） */
+export type EnterIntent = 'play' | 'spectate';
+
+/** 实际被分配的角色 */
+export type Role = 'seat1' | 'seat2' | 'spectator';
+
+/** 进房结果 */
+export type EnterResult =
+  | { readonly ok: true; readonly role: Role; readonly seat: Player | 0; readonly downgraded: boolean }
+  | { readonly ok: false; readonly reason: string };
+
+/** 查某人在房间里的角色 */
+export function roleOf(room: Room, playerId: PlayerId): Role | null {
+  if (room.seat1?.playerId === playerId) return 'seat1';
+  if (room.seat2?.playerId === playerId) return 'seat2';
+  if (room.spectators.has(playerId)) return 'spectator';
+  return null;
+}
+
+/** 空座号；满座返回 null */
+export function freeSeat(room: Room): Player | null {
+  if (!room.seat1) return 1;
+  if (!room.seat2) return 2;
+  return null;
+}
+
+/** 座位上的名字（没有则 null） */
+export function seatName(room: Room, seat: Player): string | null {
+  const s = seat === 1 ? room.seat1 : room.seat2;
+  return s ? s.name || s.playerId : null;
+}
+
+/** 从座位名册里移除某人（不动观战名册） */
+function vacateSeat(room: Room, playerId: PlayerId): void {
+  if (room.seat1?.playerId === playerId) room.seat1 = null;
+  if (room.seat2?.playerId === playerId) room.seat2 = null;
+}
+
+/**
+ * 进入房间。
+ *
+ * 规则：
+ *   1. 已在房间里 → 保持原角色（幂等），除非意图是 `spectate` 而当前坐着
+ *   2. 想打 + 有空座 → 坐下
+ *   3. 想打 + 满座 → **降级为观战**（`downgraded: true`，客户端据此提示）
+ *   4. 只想看 → 观战
+ *
+ * @param maxSpectators 观战上限，0 = 不限
+ */
+export function enterRoom(
+  room: Room,
+  playerId: PlayerId,
+  name = '',
+  intent: EnterIntent = 'play',
+  maxSpectators = 0,
+): EnterResult {
+  const current = roleOf(room, playerId);
+
+  // 已经在房间里：幂等，但允许「坐着的人想观战」这种降级
+  if (current !== null) {
+    if (intent === 'spectate' && current !== 'spectator') {
+      return standUp(room, playerId, maxSpectators);
+    }
+    // 更新名字（玩家可能改了昵称）
+    const seat = seatOf(room, playerId);
+    if (seat !== null) {
+      const s = seat === 1 ? room.seat1 : room.seat2;
+      if (s && name) s.name = name;
+      return { ok: true, role: current, seat, downgraded: false };
+    }
+    const spec = room.spectators.get(playerId);
+    if (spec && name) spec.name = name;
+    return { ok: true, role: current, seat: 0, downgraded: false };
+  }
+
+  // 新成员
+  if (intent === 'play') {
+    const seat = freeSeat(room);
+    if (seat !== null) {
+      if (seat === 1) room.seat1 = { playerId, name, online: true };
+      else room.seat2 = { playerId, name, online: true };
+      return { ok: true, role: seat === 1 ? 'seat1' : 'seat2', seat, downgraded: false };
+    }
+    // 满座 → 降级观战
+    const r = joinAsSpectator(room, playerId, name, maxSpectators);
+    if (!r.ok) return { ok: false, reason: r.reason };
+    return { ok: true, role: 'spectator', seat: 0, downgraded: true };
+  }
+
+  // 只想看
+  const r = joinAsSpectator(room, playerId, name, maxSpectators);
+  if (!r.ok) return { ok: false, reason: r.reason };
+  return { ok: true, role: 'spectator', seat: 0, downgraded: false };
+}
+
+/**
+ * 上桌：观战者 → 空座。
+ *
+ * 满座时拒绝 —— 不抢别人的位置。
+ */
+export function sitDown(
+  room: Room,
+  playerId: PlayerId,
+  maxSpectators = 0,
+): EnterResult {
+  const current = roleOf(room, playerId);
+  if (current === null) {
+    // 不在房间里，按新成员处理
+    return enterRoom(room, playerId, '', 'play', maxSpectators);
+  }
+  if (current !== 'spectator') {
+    // 已坐着：幂等返回
+    return { ok: true, role: current, seat: seatOf(room, playerId) ?? 0, downgraded: false };
+  }
+
+  const seat = freeSeat(room);
+  if (seat === null) {
+    return { ok: false, reason: '座位已满，请等人离桌' };
+  }
+
+  const name = room.spectators.get(playerId)?.name ?? '';
+  room.spectators.delete(playerId);
+  if (seat === 1) room.seat1 = { playerId, name, online: true };
+  else room.seat2 = { playerId, name, online: true };
+
+  return { ok: true, role: seat === 1 ? 'seat1' : 'seat2', seat, downgraded: false };
+}
+
+/**
+ * 离桌：座位 → 观战。
+ *
+ * 对局进行中允许（换人接手），但座位会空出来给别人上桌。
+ */
+export function standUp(
+  room: Room,
+  playerId: PlayerId,
+  maxSpectators = 0,
+): EnterResult {
+  const current = roleOf(room, playerId);
+  if (current === null) {
+    return { ok: false, reason: '你不在这个房间里' };
+  }
+  if (current === 'spectator') {
+    return { ok: true, role: 'spectator', seat: 0, downgraded: false };
+  }
+
+  // 观战上限检查：别因为离桌把人挤出房间
+  if (maxSpectators > 0 && room.spectators.size >= maxSpectators) {
+    return { ok: false, reason: `观战人数已满（上限 ${maxSpectators} 人），无法离桌` };
+  }
+
+  const name = (current === 'seat1' ? room.seat1 : room.seat2)?.name ?? '';
+  vacateSeat(room, playerId);
+  room.spectators.set(playerId, { playerId, name, online: true });
+
+  return { ok: true, role: 'spectator', seat: 0, downgraded: false };
+}
+
+/** 彻底离开房间（座位与观战都移除） */
+export function leaveRoom(room: Room, playerId: PlayerId): void {
+  vacateSeat(room, playerId);
+  room.spectators.delete(playerId);
+}
+
+/** 房间里还有没有人 */
+export function hasMembers(room: Room): boolean {
+  return room.seat1 !== null || room.seat2 !== null || room.spectators.size > 0;
+}
+
+/** 房间里是否还有**在线**成员 */
+export function hasOnlineMembers(room: Room): boolean {
+  if (room.seat1?.online) return true;
+  if (room.seat2?.online) return true;
+  for (const s of room.spectators.values()) if (s.online) return true;
+  return false;
 }
 
 /** 玩家入座 */

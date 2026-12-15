@@ -37,7 +37,12 @@
 | 配置非法值必须报错，不能静默用默认值 | `packages/server/src/config.ts` + `config.test.ts` |
 | 只看宽度的断点覆盖不到横屏，必须补 `max-height` | 667×375 宽度不窄，棋盘会按宽度撑破视口 |
 | 移动端输入框字号必须 ≥16px | 否则 iOS Safari 聚焦时强制放大整页 |
-| 触控目标 ≥40px 高 | `mobile.spec.ts` 逐按钮量像素 |
+| 触控目标 ≥40px 高 | `mobile.spec.ts` 逐按钮量像素（隐藏按钮不参与） |
+| 身份判定用运行时角色，不用入房意图 | `isSpectating()` 读 `online.getRole()`，否则离桌后徽章不出现 |
+| 降级由服务器判定（`room.downgraded`），客户端不推断 | 重连/重复 join 时客户端推断会出错 |
+| 断线只标记离线，不立即移除成员 | 手机切后台/网络抖动会断线，移除后重连丢座位 |
+| 空闲房间靠 `sweepIdleRooms` 回收，回收前先落盘 | 防内存只增不减，且数据不丢 |
+| `GameOptions` 新增字段必须同时加进构造器 | 漏了 `onRoleChange` 导致回调永不触发 |
 | 测试全绿不等于测试有效 | `packages/rules-core/tests/mutation.test.ts`（8 变异）+ `apps/web/tests/e2e/effectiveness.spec.ts`（4 注入） |
 | 两份实现必须独立 | `packages/rules-core/tests/python_oracle.py` 不 import 仓库里的 Python 版 |
 | 改了内核必须同步跨语言差分 | `pnpm test:diff`（TS vs Python 逐手比对） |
@@ -160,11 +165,11 @@ pnpm --filter @jiugong/ai test                # 34 例 AI 场景
 pnpm --filter @jiugong/ai test:mutation        # 8 变异（AI 测试有效性）
 
 pnpm --filter @jiugong/protocol test          # 19 例协议/复算校验 + 观战消息
-pnpm --filter @jiugong/server test            # 185 例房间逻辑 + 观战 + 持久化 + 归档 + 查询 + 配置 + 端到端
+pnpm --filter @jiugong/server test            # 209 例房间/观战/持久化/归档/查询/配置/房间机制 + 端到端
 
 pnpm --filter @jiugong/web typecheck          # Web 类型检查
 pnpm --filter @jiugong/web test              # 10 例 Web 单元测试（纯函数）
-pnpm --filter @jiugong/web test:e2e           # 148 例浏览器验收（含联机、观战、重连、归档、移动端、存档、悔棋、回放）
+pnpm --filter @jiugong/web test:e2e           # 165 例浏览器验收（含联机、房间机制、观战、重连、归档、移动端、存档、悔棋、回放）
 pnpm --filter @jiugong/web dev                # 本地起服务（:5180）
 ```
 

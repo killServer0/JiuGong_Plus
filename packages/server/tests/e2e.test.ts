@@ -64,6 +64,18 @@ class TestClient {
   }
 
   /** 等到收到第 n 条消息 */
+  /** 等到出现指定类型的消息（比固定条数稳） */
+  async waitForType(type: ServerMessage['type'], timeoutMs = 5000): Promise<void> {
+    const start = Date.now();
+    while (!this.received.some((m) => m.type === type)) {
+      if (Date.now() - start > timeoutMs) {
+        const got = this.received.map((m) => m.type).join(',');
+        throw new Error(`等待 ${type} 超时（收到的是：${got}）`);
+      }
+      await new Promise((r) => setTimeout(r, 15));
+    }
+  }
+
   async waitFor(count: number, timeoutMs = 5000): Promise<void> {
     const start = Date.now();
     while (this.received.length < count) {
@@ -144,7 +156,13 @@ describe('联机端到端', () => {
       action: { type: 'drop', board: 1, cell: 1 },
     });
 
-    await c2.waitFor(2); // welcome + state
+    /*
+     * ⚠️ 不要用固定条数等待。
+     *
+     * join 现在会额外广播 `seats`（座位布局），消息数量会随后续功能变化。
+     * 按「等到出现某类消息」等待更稳 —— 新增无关广播不会把测试搞挂。
+     */
+    await c2.waitForType('state');
     const stateMsg = c2.received.find((m) => m.type === 'state');
     expect(stateMsg).toBeDefined();
     if (stateMsg?.type === 'state') {
@@ -179,7 +197,7 @@ describe('联机端到端', () => {
       action: { type: 'drop', board: 5, cell: 5 },
     });
 
-    await c1.waitFor(2);
+    await c1.waitForType('rejected');
     const rejected = c1.received.find((m) => m.type === 'rejected');
     expect(rejected).toBeDefined();
     if (rejected?.type === 'rejected') {

@@ -18,6 +18,7 @@ import {
   type PlayerId,
   type RecordedAction,
   type RoomId,
+  type RoomRole,
   type ServerMessage,
 } from '@jiugong/protocol';
 import { createInitialState } from '@jiugong/rules-core';
@@ -45,6 +46,15 @@ export interface ClientCallbacks {
   onOpponent?: (online: boolean) => void;
   /** 观战者名册变化（含显示名，与 id 同序） */
   onSpectators?: (spectators: readonly PlayerId[], names: readonly string[]) => void;
+  /** 座位名册变化 */
+  onSeats?: (
+    seat1: PlayerId | null,
+    seat2: PlayerId | null,
+    seat1Name: string | null,
+    seat2Name: string | null,
+  ) => void;
+  /** 自己的角色变化（第二个参数为 true 表示满座被降级） */
+  onRole?: (role: RoomRole, downgraded: boolean) => void;
   /** 收到新动作（可用于动画） */
   onAction?: (action: RecordedAction) => void;
   /** 复算与服务器不一致 */
@@ -79,6 +89,13 @@ export class OnlineClient {
   private readonly spectator: boolean;
   /** 当前观战者名册（来自服务器广播） */
   private spectators: readonly PlayerId[] = [];
+  /** 自己的实际角色（服务器分配，可能与意图不同） */
+  private myRole: RoomRole = 'spectator';
+  /** 是否因满座被降级（客户端据此提示） */
+  private downgraded = false;
+  /** 座位名册（来自 seats 广播） */
+  private seat1: PlayerId | null = null;
+  private seat2: PlayerId | null = null;
   /** 观战者显示名（与 critics 同序） */
   private spectatorNames: readonly string[] = [];
 
@@ -163,7 +180,8 @@ export class OnlineClient {
         type: 'join',
         roomId: this.roomId,
         playerId: this.playerId,
-        ...(this.spectator ? { spectator: true } : {}),
+        // 用 role 表达意图：'play' 会尝试上桌，满员时服务器自动降级为观战
+        role: this.spectator ? 'spectate' : 'play',
       });
       // 补发连接期间积压的动作
       const queued = this.pending.splice(0);
@@ -254,6 +272,26 @@ export class OnlineClient {
     }, exp);
   }
 
+  /** 上桌：从观战切到空座 */
+  sit(): void {
+    this.send({ type: 'sit', roomId: this.roomId, playerId: this.playerId });
+  }
+
+  /** 离桌：从座位转回观战 */
+  stand(): void {
+    this.send({ type: 'stand', roomId: this.roomId, playerId: this.playerId });
+  }
+
+  /** 自己的当前角色 */
+  getRole(): RoomRole {
+    return this.myRole;
+  }
+
+  /** 是否有空座（观战者据此决定「上桌」按钮是否可用） */
+  hasFreeSeat(): boolean {
+    return this.seat1 === null || this.seat2 === null;
+  }
+
   /** 断线重连：请求补发漏掉的动作 */
   resync(): void {
     this.send({ type: 'resync', roomId: this.roomId, sinceSeq: this.nextSeq });
@@ -294,7 +332,21 @@ export class OnlineClient {
         this.yourSeat = msg.room.yourSeat;
         this.spectators = msg.room.spectators;
         this.spectatorNames = msg.room.spectatorNames ?? [];
+        this.seat1 = msg.room.seat1;
+        this.seat2 = msg.room.seat2;
+        if (msg.room.yourRole) {
+          /*
+           * 降级**直接采用服务器的判定**（`room.downgraded`）。
+           *
+           * 曾经试过客户端自己推断（「意图是 play 但拿到 spectator」），
+           * 在重连、重复 join 等情况下会误判 —— 服务器最清楚当时有没有空位。
+           */
+          this.downgraded = msg.room.downgraded === true;
+          this.myRole = msg.room.yourRole;
+        }
         this.cb.onSpectators?.(this.spectators, this.spectatorNames);
+        this.cb.onSeats?.(msg.room.seat1, msg.room.seat2, msg.room.seat1Name ?? null, msg.room.seat2Name ?? null);
+        this.cb.onRole?.(msg.room.yourRole ?? 'spectator', this.downgraded);
         this.actions.length = 0;
         this.actions.push(...msg.actions);
         this.nextSeq = msg.actions.length;
@@ -331,6 +383,16 @@ export class OnlineClient {
 
       case 'opponent': {
         this.cb.onOpponent?.(msg.online);
+        break;
+      }
+
+      case 'seats': {
+        this.seat1 = msg.seat1;
+        this.seat2 = msg.seat2;
+        this.spectators = msg.spectators;
+        this.spectatorNames = msg.spectatorNames ?? msg.spectators;
+        this.cb.onSeats?.(msg.seat1, msg.seat2, msg.seat1Name ?? null, msg.seat2Name ?? null);
+        this.cb.onSpectators?.(this.spectators, this.spectatorNames);
         break;
       }
 

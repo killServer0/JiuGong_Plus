@@ -33,6 +33,17 @@ export type PlayerId = string;
 /** 房间标识 */
 export type RoomId = string;
 
+/**
+ * 入房意图。
+ *
+ * 与 `RoomRole` 的区别：意图是「我想干什么」，角色是「实际被分到什么」。
+ * 满座时 `role: 'play'` 会被降级成 `'spectate'`。
+ */
+export type JoinRole = 'play' | 'spectate';
+
+/** 在房间里的实际角色 */
+export type RoomRole = 'seat1' | 'seat2' | 'spectator';
+
 /* ------------------------------------------------------------------ *
  * 客户端 → 服务器
  * ------------------------------------------------------------------ */
@@ -44,12 +55,41 @@ export type ClientMessage =
       readonly playerId: PlayerId;
       readonly name?: string;
       /**
-       * 以观战者身份加入。
+       * 入房意图。
        *
-       * 观战者**不占座位**，只能接收广播、不能提交动作。
-       * 省略或 false 表示正常入座。
+       * - `'play'`（默认）：想上桌。有空座就坐下，**满了自动转观战**。
+       * - `'spectate'`：只想看，不占座。
+       *
+       * 省略时按 `'play'` 处理 —— 符合「进来就想打」的直觉，
+       * 且满员后自动转观战，不会把人挡在门外。
+       */
+      readonly role?: JoinRole;
+      /**
+       * 旧字段，等价于 `role: 'spectate'`。
+       *
+       * 保留是为了兼容上一版客户端；两者同时给时 `role` 优先。
        */
       readonly spectator?: boolean;
+    }
+  | {
+      /**
+       * 上桌：从观战切到空座。
+       *
+       * 只在**有空座**且自己还在房间里时有效。满座会被拒（reason 说明原因）。
+       */
+      readonly type: 'sit';
+      readonly roomId: RoomId;
+      readonly playerId: PlayerId;
+    }
+  | {
+      /**
+       * 离桌：从座位转回观战。
+       *
+       * 对局进行中允许（换人接手），但会记录到日志。
+       */
+      readonly type: 'stand';
+      readonly roomId: RoomId;
+      readonly playerId: PlayerId;
     }
   | { readonly type: 'action'; readonly roomId: RoomId; readonly seq: number; readonly action: Action }
   | { readonly type: 'resync'; readonly roomId: RoomId; readonly sinceSeq: number }
@@ -73,6 +113,25 @@ export interface RoomInfo {
    * 这里放宽为 0|Player，调用方必须先判断 `yourSeat !== 0` 才能当玩家用。
    */
   readonly yourSeat: Player | 0;
+  /**
+   * 你的实际角色。
+   *
+   * `'spectator'` 时说明没坐上（可能是主动观战，也可能是座位满了被降级）。
+   * 用它而不是靠 `yourSeat === 0` 推断，是为了让客户端能区分
+   * 「想上桌但满员」与「本来就想观战」。
+   */
+  readonly yourRole?: RoomRole;
+  /**
+   * 是否因座位已满被降级为观战。
+   *
+   * **由服务器判定**，客户端不要自己推断 ——
+   * 「入房意图 vs 实际角色」的推断在重连、重复 join 等情况下容易错。
+   */
+  readonly downgraded?: boolean;
+  /** 座位 1 的显示名 */
+  readonly seat1Name?: string | null;
+  /** 座位 2 的显示名 */
+  readonly seat2Name?: string | null;
   /** 当前观战者 id 列表（不含自己时也会包含他人） */
   readonly spectators: readonly PlayerId[];
   /** 观战者显示名（与 `spectators` 同序，可选） */
@@ -120,6 +179,22 @@ export type ServerMessage =
        * 单独一条消息，而不是塞进 `state`：
        * 观战者进出与对局状态无关，混在一起会让客户端误以为局面变了。
        */
+      readonly type: 'seats';
+      readonly roomId: RoomId;
+      /**
+       * 座位与观战名册的完整快照。
+       *
+       * 座位变化（上桌/离桌/被挤下）比单纯的人数变化更重要 ——
+       * 客户端要据此判断「我现在能不能上桌」，所以单独一条消息。
+       */
+      readonly seat1: PlayerId | null;
+      readonly seat2: PlayerId | null;
+      readonly seat1Name?: string | null;
+      readonly seat2Name?: string | null;
+      readonly spectators: readonly PlayerId[];
+      readonly spectatorNames?: readonly string[];
+    }
+  | {
       readonly type: 'spectators';
       readonly roomId: RoomId;
       /** 观战者 id 列表（保持兼容） */
@@ -215,10 +290,16 @@ export function isClientMessage(v: unknown): v is ClientMessage {
   switch (v['type']) {
     case 'join': {
       if (typeof v['roomId'] !== 'string' || typeof v['playerId'] !== 'string') return false;
+      // role 可省略；给了就必须是合法枚举
+      const role = v['role'];
+      if (role !== undefined && role !== 'play' && role !== 'spectate') return false;
       // spectator 可省略；给了就必须是布尔
       const spec = v['spectator'];
       return spec === undefined || typeof spec === 'boolean';
     }
+    case 'sit':
+    case 'stand':
+      return typeof v['roomId'] === 'string' && typeof v['playerId'] === 'string';
     case 'action':
       return (
         typeof v['roomId'] === 'string' &&
@@ -258,6 +339,13 @@ export function isServerMessage(v: unknown): v is ServerMessage {
       return typeof v['playerId'] === 'string' && typeof v['online'] === 'boolean';
     case 'spectators':
       return typeof v['roomId'] === 'string' && Array.isArray(v['spectators']);
+    case 'seats':
+      return (
+        typeof v['roomId'] === 'string' &&
+        Array.isArray(v['spectators']) &&
+        (v['seat1'] === null || typeof v['seat1'] === 'string') &&
+        (v['seat2'] === null || typeof v['seat2'] === 'string')
+      );
     default:
       return false;
   }

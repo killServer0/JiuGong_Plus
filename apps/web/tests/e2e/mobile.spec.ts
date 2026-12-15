@@ -114,14 +114,19 @@ for (const vp of VIEWPORTS) {
       await page.goto('/');
 
       const btns = await page.evaluate(() => {
-        return Array.from(document.querySelectorAll('.jg-btn')).map((el) => {
-          const r = el.getBoundingClientRect();
-          return {
-            text: (el.textContent ?? '').trim().slice(0, 8),
-            w: Math.round(r.width),
-            h: Math.round(r.height),
-          };
-        });
+        return Array.from(document.querySelectorAll('.jg-btn'))
+          .map((el) => {
+            const r = el.getBoundingClientRect();
+            const cs = getComputedStyle(el);
+            return {
+              text: (el.textContent ?? '').trim().slice(0, 8),
+              w: Math.round(r.width),
+              h: Math.round(r.height),
+              // 隐藏的按钮（如联机才出现的「上桌」）不参与尺寸检查
+              visible: cs.display !== 'none' && r.width > 0 && r.height > 0,
+            };
+          })
+          .filter((b) => b.visible);
       });
 
       expect(btns.length, '应当有按钮').toBeGreaterThan(0);

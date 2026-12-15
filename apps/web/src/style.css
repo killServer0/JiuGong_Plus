@@ -1090,3 +1090,29 @@ button.jg-btn:focus-visible {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ---------- 座位布局条 ---------- */
+.jg-seat-bar {
+  width: 100%;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--jg-line-soft);
+  background: var(--jg-surface);
+  color: var(--jg-ink);
+  font-size: 12px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 满座时用暖色提示，观战者一眼看出「现在上不了桌」 */
+.jg-seat-bar[data-full='true'] {
+  border-color: var(--jg-forced);
+  background: color-mix(in srgb, var(--jg-forced) 10%, var(--jg-surface));
+}
+
+@media (max-width: 640px) {
+  .jg-seat-bar {
+    font-size: 11px;
+    padding: 5px 8px;
+  }
+}

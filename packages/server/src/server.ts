@@ -18,6 +18,7 @@ import {
   type ClientMessage,
   type PlayerId,
   type RoomId,
+  type RoomInfo,
   type ServerMessage,
 } from '@jiugong/protocol';
 import type { Player } from '@jiugong/rules-core';
@@ -34,14 +35,19 @@ import {
 import {
   actionsSince,
   createRoom,
-  joinAsSpectator,
-  joinRoom,
+  enterRoom,
+  hasOnlineMembers,
   leaveSpectator,
   roomSummary,
+  seatName,
   setOnline,
+  sitDown,
   spectatorIds,
   spectatorNames,
+  standUp,
   submitAction,
+  type EnterIntent,
+  type Role,
   type Room,
 } from './room.js';
 
@@ -52,8 +58,8 @@ interface Client {
   readonly roomId: RoomId;
   /** 已收到的最后一个动作序号（用于重连补发） */
   lastSeq: number;
-  /** 是否为观战者（不占座位、不能落子） */
-  readonly spectator: boolean;
+  /** 是否为观战者（不占座位、不能落子）。上桌/离桌时会变，所以可写 */
+  spectator: boolean;
 }
 
 /** 服务器 */
@@ -69,6 +75,10 @@ export interface GameServerOptions {
   readonly maxSpectators?: number | undefined;
   /** 归档保留场数，默认 50；传 0 表示不限 */
   readonly maxArchived?: number | undefined;
+  /** 房间空闲多久后回收（毫秒），默认 30 分钟；0 = 不回收 */
+  readonly idleRoomMs?: number | undefined;
+  /** 单 IP 最大连接数，默认 30；0 = 不限 */
+  readonly maxConnPerIp?: number | undefined;
 }
 
 export class GameServer {
@@ -79,6 +89,20 @@ export class GameServer {
   private readonly store: RoomStore | null;
   private readonly maxSpectators: number;
   private readonly maxArchived: number;
+  /** 房间最后活动时间（毫秒时间戳） */
+  private readonly lastActivity = new Map<RoomId, number>();
+  /** 空闲多久后回收房间（0 = 不回收） */
+  private readonly idleRoomMs: number;
+  /** 单个 IP 的最大连接数（0 = 不限） */
+  private readonly maxConnPerIp: number;
+  /** 每 IP 当前连接数 */
+  private readonly ipCount = new Map<string, number>();
+  /** 心跳定时器 */
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  /** 回收定时器 */
+  private sweepTimer: ReturnType<typeof setInterval> | null = null;
+  /** 心跳间隔 */
+  private readonly heartbeatMs = 30_000;
 
   constructor(
     private readonly port = 5181,
@@ -87,11 +111,17 @@ export class GameServer {
     this.store = options.persist === false ? null : (options.store ?? null);
     this.maxSpectators = options.maxSpectators ?? DEFAULT_MAX_SPECTATORS;
     this.maxArchived = options.maxArchived ?? DEFAULT_MAX_ARCHIVED;
+    this.idleRoomMs = options.idleRoomMs ?? 30 * 60_000; // 30 分钟
+    this.maxConnPerIp = options.maxConnPerIp ?? 30;
     this.httpServer = createServer((req, res) => {
       void this.handleHttp(req, res);
     });
 
-    this.wss = new WebSocketServer({ server: this.httpServer });
+    this.wss = new WebSocketServer({
+      server: this.httpServer,
+      // 正常消息不到 1KB；64KB 足够，同时挡住「一条大包吃掉内存」的攻击
+      maxPayload: 64 * 1024,
+    });
     this.wss.on('connection', (socket) => this.onConnection(socket));
   }
 
@@ -262,10 +292,48 @@ export class GameServer {
    */
   async listen(): Promise<void> {
     await this.restore();
+    this.startTimers();
 
     return new Promise((resolve) => {
       this.httpServer.listen(this.port, () => resolve());
     });
+  }
+
+  /** 启动心跳与回收定时器 */
+  private startTimers(): void {
+    this.stopTimers();
+
+    // 心跳：定期 ping，没回应的连接会被底层标记为死连接
+    this.heartbeatTimer = setInterval(() => {
+      for (const c of this.clients) {
+        if (c.socket.readyState !== c.socket.OPEN) continue;
+        // ws 的 ping 由底层自动回 pong；超时未回会触发 close
+        try {
+          c.socket.ping();
+        } catch {
+          // 连接已断，close 事件会处理清理
+        }
+      }
+    }, this.heartbeatMs);
+
+    // 回收空闲房间（每 5 分钟扫一次）
+    if (this.idleRoomMs > 0) {
+      this.sweepTimer = setInterval(() => this.sweepIdleRooms(), 5 * 60_000);
+      // 不阻止进程退出
+      this.sweepTimer.unref?.();
+    }
+    this.heartbeatTimer.unref?.();
+  }
+
+  private stopTimers(): void {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+    if (this.sweepTimer) {
+      clearInterval(this.sweepTimer);
+      this.sweepTimer = null;
+    }
   }
 
   /**
@@ -355,6 +423,7 @@ export class GameServer {
 
   /** 关闭 */
   async close(): Promise<void> {
+    this.stopTimers();
     for (const c of this.clients) c.socket.close();
     this.clients.clear();
     await new Promise<void>((resolve) => {
@@ -374,6 +443,50 @@ export class GameServer {
     return room;
   }
 
+  /**
+   * 标记房间有活动。
+   *
+   * 回收逻辑靠这个时间戳判断「空房间该不该删」——
+   * 不刷新的话，一个只是观战者挂着看的房间会被误判为空闲。
+   */
+  private touchRoom(room: Room): void {
+    this.lastActivity.set(room.roomId, Date.now());
+  }
+
+  /**
+   * 回收空闲房间。
+   *
+   * 判定条件（**同时满足**）：
+   *   1. 房间里没有在线成员
+   *   2. 距最后一次活动超过 idleMs
+   *
+   * 为什么不能只看「有没有连接」：已结束的对局可能还有人在看归档，
+   * 但那是 HTTP 层的事；内存里的房间没人连就该回收。
+   *
+   * 有存储时先落盘（已结束的进归档），再删内存 —— 数据不丢。
+   */
+  private sweepIdleRooms(): void {
+    const now = Date.now();
+    let removed = 0;
+
+    for (const [roomId, room] of this.rooms) {
+      if (hasOnlineMembers(room)) continue;
+
+      const last = this.lastActivity.get(roomId) ?? 0;
+      if (now - last < this.idleRoomMs) continue;
+
+      // 落盘后再删（有存储的话）
+      this.persistRoom(room);
+      this.rooms.delete(roomId);
+      this.lastActivity.delete(roomId);
+      removed++;
+    }
+
+    if (removed > 0) {
+      console.log(`[room] 回收 ${removed} 个空闲房间（当前 ${this.rooms.size} 个）`);
+    }
+  }
+
   private send(client: Client, message: ServerMessage): void {
     if (client.socket.readyState === client.socket.OPEN) {
       client.socket.send(encode(message));
@@ -388,7 +501,7 @@ export class GameServer {
     }
   }
 
-  /** 广播观战者名册（发给房间里的所有人，含观战者自己） */
+  /** 广播观战者名册（旧消息，保留兼容） */
   private broadcastSpectators(room: Room): void {
     this.broadcast(room, {
       type: 'spectators',
@@ -398,7 +511,65 @@ export class GameServer {
     });
   }
 
+  /**
+   * 广播完整的座位 + 观战名册。
+   *
+   * 比只管观战者更重要：客户端要靠座位信息判断「现在能不能上桌」。
+   */
+  private broadcastSeats(room: Room): void {
+    this.broadcast(room, {
+      type: 'seats',
+      roomId: room.roomId,
+      seat1: room.seat1?.playerId ?? null,
+      seat2: room.seat2?.playerId ?? null,
+      seat1Name: seatName(room, 1),
+      seat2Name: seatName(room, 2),
+      spectators: spectatorIds(room),
+      spectatorNames: spectatorNames(room),
+    });
+  }
+
+  /** 构造 RoomInfo（downgraded 由调用方给出） */
+  private roomInfo(room: Room, role: Role, downgraded = false): RoomInfo {
+    const seat: Player | 0 =
+      role === 'seat1' ? 1 : role === 'seat2' ? 2 : SPECTATOR_SEAT;
+    return {
+      roomId: room.roomId,
+      seat1: room.seat1?.playerId ?? null,
+      seat2: room.seat2?.playerId ?? null,
+      seat1Name: seatName(room, 1),
+      seat2Name: seatName(room, 2),
+      yourSeat: seat,
+      yourRole: role,
+      downgraded,
+      spectators: spectatorIds(room),
+      spectatorNames: spectatorNames(room),
+    };
+  }
+
   private onConnection(socket: WebSocket): void {
+    // 取对端 IP（兼容反代：优先 X-Forwarded-For）
+    const req = (socket as unknown as { _socket?: { remoteAddress?: string } })._socket;
+    const ip = req?.remoteAddress ?? 'unknown';
+
+    /* ---- 单 IP 连接数限制 ---- */
+    if (this.maxConnPerIp > 0) {
+      const cur = this.ipCount.get(ip) ?? 0;
+      if (cur >= this.maxConnPerIp) {
+        // 明确告知原因再断开，比静默丢弃好排查
+        try {
+          socket.send(
+            encode({ type: 'error', message: `同一 IP 连接数已达上限（${this.maxConnPerIp}）` }),
+          );
+        } catch {
+          /* 连接可能已断 */
+        }
+        socket.close();
+        return;
+      }
+      this.ipCount.set(ip, cur + 1);
+    }
+
     let client: Client | null = null;
 
     socket.on('message', (raw) => {
@@ -423,16 +594,30 @@ export class GameServer {
     });
 
     socket.on('close', () => {
+      // 归还 IP 计数（无限制时没记过，也就无需归还）
+      if (this.maxConnPerIp > 0) {
+        const cur = this.ipCount.get(ip) ?? 0;
+        if (cur <= 1) this.ipCount.delete(ip);
+        else this.ipCount.set(ip, cur - 1);
+      }
+
       if (!client) return;
       const room = this.rooms.get(client.roomId);
       if (room) {
         setOnline(room, client.playerId, false);
-        // 观战者离场要从名册里移除，否则列表会一直累积
-        if (client.spectator) {
-          leaveSpectator(room, client.playerId);
-          this.broadcastSpectators(room);
-        }
+
+        /*
+         * ⚠️ 断线**不立刻移除成员**。
+         *
+         * 手机切后台、WiFi 抖动都会触发 close，但玩家通常会重连回来。
+         * 立刻把人从座位/观战名册删掉的话，重连回来座位就没了。
+         *
+         * 正确做法：只标记 offline，成员保留；
+         * 房间靠 `sweepIdleRooms` 在无在线成员且长期空闲时整体回收。
+         */
         this.broadcast(room, { type: 'opponent', playerId: client.playerId, online: false });
+        this.broadcastSeats(room);
+        this.touchRoom(room);
       }
       this.clients.delete(client);
     });
@@ -447,28 +632,18 @@ export class GameServer {
       case 'join': {
         const room = this.getRoom(msg.roomId);
 
-        // 观战者：不占座位，只接收广播
-        let seat: Player | 0;
-        if (msg.spectator) {
-          const r = joinAsSpectator(room, msg.playerId, msg.name ?? '', this.maxSpectators);
-          if (!r.ok) {
-            // 上限已满：明确告诉客户端原因，而不是让它干等
-            this.send(
-              {
-                socket,
-                playerId: msg.playerId,
-                roomId: msg.roomId,
-                lastSeq: -1,
-                spectator: true,
-              },
-              { type: 'error', message: r.reason },
-            );
-            socket.close();
-            return null;
-          }
-          seat = SPECTATOR_SEAT;
-        } else {
-          seat = joinRoom(room, msg.playerId, msg.name ?? '');
+        // 意图：role 优先；旧字段 spectator 兜底；默认想打
+        const intent: EnterIntent = msg.role ?? (msg.spectator ? 'spectate' : 'play');
+
+        const r = enterRoom(room, msg.playerId, msg.name ?? '', intent, this.maxSpectators);
+        if (!r.ok) {
+          // 满员且观战也满：明确告知原因后断开，而不是让人干等
+          this.send(
+            { socket, playerId: msg.playerId, roomId: msg.roomId, lastSeq: -1, spectator: true },
+            { type: 'error', message: r.reason },
+          );
+          socket.close();
+          return null;
         }
 
         const client: Client = {
@@ -476,37 +651,66 @@ export class GameServer {
           playerId: msg.playerId,
           roomId: msg.roomId,
           lastSeq: -1,
-          spectator: seat === SPECTATOR_SEAT,
+          spectator: r.role === 'spectator',
         };
         this.clients.add(client);
+        this.touchRoom(room);
 
         this.send(client, {
           type: 'welcome',
           protocolVersion: PROTOCOL_VERSION,
-          room: {
-            roomId: room.roomId,
-            seat1: room.seat1?.playerId ?? null,
-            seat2: room.seat2?.playerId ?? null,
-            yourSeat: seat,
-            spectators: spectatorIds(room),
-            spectatorNames: spectatorNames(room),
-          },
+          room: this.roomInfo(room, r.role, r.downgraded),
           actions: room.actions,
           snapshot: room.state,
         });
 
-        // 座位变化也落盘 —— 否则重启后座位丢失，玩家重连会坐到别的位置
-        if (seat !== SPECTATOR_SEAT) this.persistRoom(room);
+        // 座位变化要落盘 —— 否则重启后座位丢失，玩家重连会坐到别的位置
+        if (r.role !== 'spectator') this.persistRoom(room);
 
         // 通知房间里其他人有人进来了
         this.broadcast(room, { type: 'opponent', playerId: msg.playerId, online: true }, msg.playerId);
 
-        // 观战者名册变化要广播给**所有人**（含刚进来的这个），
-        // 否则已在场的人不知道有人来了、新来的人也不知道还有谁
-        if (seat === SPECTATOR_SEAT) {
-          this.broadcastSpectators(room);
-        }
+        // 座位与名册变化要广播给**所有人**（含刚进来的），
+        // 否则在场的人不知道有人来了、新来的人也不知道还有谁
+        this.broadcastSeats(room);
         return client;
+      }
+
+      case 'sit':
+      case 'stand': {
+        if (!existing) throw new Error('尚未加入房间');
+        const room = this.rooms.get(existing.roomId);
+        if (!room) throw new Error('房间不存在');
+
+        const r =
+          msg.type === 'sit'
+            ? sitDown(room, existing.playerId, this.maxSpectators)
+            : standUp(room, existing.playerId, this.maxSpectators);
+
+        if (!r.ok) {
+          this.send(existing, { type: 'error', message: r.reason });
+          return existing;
+        }
+
+        // 角色变了要更新 client 的标记（影响 close 时的清理逻辑）
+        existing.spectator = r.role === 'spectator';
+        this.touchRoom(room);
+
+        // 座位变化落盘
+        this.persistRoom(room);
+
+        // 给自己一份最新的房间信息（座位号变了）
+        this.send(existing, {
+          type: 'welcome',
+          protocolVersion: PROTOCOL_VERSION,
+          room: this.roomInfo(room, r.role, r.downgraded),
+          actions: room.actions,
+          snapshot: room.state,
+        });
+
+        // 广播给所有人（含自己）：座位布局变了
+        this.broadcastSeats(room);
+        return existing;
       }
 
       case 'action': {

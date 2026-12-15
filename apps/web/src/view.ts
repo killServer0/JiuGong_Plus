@@ -99,6 +99,10 @@ export class GameView {
   private selfName = '';
   /** 是否处于观战视角（影响状态条文案） */
   private isSpectatorView = false;
+  /** 座位布局条 */
+  private seatEl: HTMLDivElement | null = null;
+  /** 缓存的观战名册（供身份变化时重绘） */
+  private cachedSpectators: readonly string[] = [];
 
   constructor(root: HTMLElement, private readonly cb: ViewCallbacks) {
     this.root = root;
@@ -319,6 +323,9 @@ export class GameView {
       this.root.insertBefore(this.spectatorEl, this.statusEl);
     }
 
+    // 缓存名册，供 setSelfRole 重绘时复用
+    this.cachedSpectators = names;
+
     this.spectatorEl.replaceChildren();
     this.spectatorEl.dataset['self'] = selfIsSpectator ? 'true' : 'false';
 
@@ -360,6 +367,48 @@ export class GameView {
   /** 记录自己的显示名（用于在名册里区分自己） */
   setSelfName(name: string): void {
     this.selfName = name;
+  }
+
+  /**
+   * 更新自己的角色。
+   *
+   * ⚠️ 必须同时**重绘观战条**：徽章（「观战中 · 只读」）是在
+   * `setSpectators` 里渲染的，只改 isSpectatorView 的话，
+   * 从座位离桌变成观战时徽章不会出现 —— 玩家看不出自己已经在观战。
+   */
+  setSelfRole(role: string): void {
+    this.isSpectatorView = role === 'spectator';
+    this.applySpectatorView(this.isSpectatorView);
+    this.renderStatus(this.state);
+
+    // 用缓存的观战名册重绘（名单可能还没变，但身份变了）
+    this.setSpectators(this.cachedSpectators, this.isSpectatorView);
+  }
+
+  /**
+   * 更新座位布局条。
+   *
+   * 显示「谁坐在哪个座位」，让所有人（尤其想上桌的观战者）
+   * 一眼看出还有没有空位。
+   */
+  setSeatLayout(
+    seat1: string | null,
+    seat2: string | null,
+    name1: string | null,
+    name2: string | null,
+  ): void {
+    if (!this.seatEl) {
+      this.seatEl = document.createElement('div');
+      this.seatEl.className = 'jg-seat-bar';
+      this.seatEl.setAttribute('data-testid', 'seat-bar');
+      this.root.insertBefore(this.seatEl, this.statusEl);
+    }
+
+    const fmt = (id: string | null, name: string | null, seat: number): string =>
+      id ? `座位${seat} ${name || id}` : `座位${seat} 空`;
+
+    this.seatEl.textContent = `${fmt(seat1, name1, 1)}　·　${fmt(seat2, name2, 2)}`;
+    this.seatEl.dataset['full'] = seat1 && seat2 ? 'true' : 'false';
   }
 
   /** 名字太多时截断，避免撑爆一行 */
@@ -525,6 +574,8 @@ export interface GameOptions {
   readonly playerId?: string | undefined;
   /** 状态变化回调（用于同步外部 UI，如悔棋按钮的可用状态） */
   readonly onStateChange?: (() => void) | undefined;
+  /** 角色变化回调（用于同步外部 UI，如上桌按钮） */
+  readonly onRoleChange?: ((role: string, downgraded: boolean) => void) | undefined;
   /** 以观战者身份加入联机房间（不占座位、不能落子） */
   readonly spectator?: boolean | undefined;
 }
@@ -559,6 +610,7 @@ export class GameController {
       roomId: options?.roomId,
       playerId: options?.playerId,
       onStateChange: options?.onStateChange,
+      onRoleChange: options?.onRoleChange,
       spectator: options?.spectator,
     };
     this.view = new GameView(root, {
@@ -652,9 +704,26 @@ export class GameController {
     return record.events as GameEvent[];
   }
 
-  /** 当前是否为观战（联机观战模式） */
+  /** 当前对局模式 */
+  getMode(): GameMode {
+    return this.options.mode;
+  }
+
+  /**
+   * 当前是否为观战。
+   *
+   * ⚠️ 以**运行时角色**为准，而不是入房意图（`options.spectator`）。
+   *
+   * 原因：YGOMobile 式机制下身份会变 ——
+   * 想上桌但满座会被降级、坐着的人可以离桌、观战者可以上桌。
+   * 只看入房意图的话，离桌后仍会被当成「不是观战」。
+   */
   isSpectating(): boolean {
-    return this.options.mode === 'online' && this.options.spectator === true;
+    if (this.options.mode !== 'online') return false;
+    const role = this.online?.getRole();
+    if (role !== undefined) return role === 'spectator';
+    // 还没拿到服务器分配的角色时，退回入房意图
+    return this.options.spectator === true;
   }
 
   /** 是否可以悔棋（供 UI 决定按钮状态） */
@@ -759,10 +828,26 @@ export class GameController {
       onOpponent: (online) => {
         this.view.addLog('info', online ? '对手已上线' : '对手已离线');
       },
+      onRole: (role, downgraded) => {
+        this.view.setSelfRole(role);
+        // 提示文案由外部（main.ts）决定 —— view.ts 不持有提示条
+        this.options.onRoleChange?.(role, downgraded);
+      },
+      onSeats: (s1, s2, n1, n2) => {
+        this.view.setSeatLayout(s1, s2, n1, n2);
+        this.options.onStateChange?.();
+      },
       onSpectators: (_spectators, names) => {
         // 观战条显示在状态条上方（不写进走子记录，避免刷屏）
         this.view.setSelfName(this.options.playerId ?? '');
-        this.view.setSpectators(names, this.options.spectator === true);
+        /*
+         * ⚠️ 身份用 `isSpectating()`（读运行时角色）而不是 options.spectator。
+         *
+         * 用入房意图的话：满座被降级、坐着的人离桌，这两种情况下
+         * 意图仍是 play，观战条会被错误地渲染成「玩家视角」，
+         * 「观战中 · 只读」徽章就不会出现。
+         */
+        this.view.setSpectators(names, this.isSpectating());
       },
       onDiverged: (detail) => {
         this.view.addLog('error', '状态分歧：' + detail);
