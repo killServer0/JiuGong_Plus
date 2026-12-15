@@ -34,6 +34,10 @@
 | 归档查询（筛选/排序/分页）必须是纯函数 | `packages/server/src/query.ts`，HTTP 层只做参数解析与序列化 |
 | 删除归档只允许 `finished: true`（否则 409） | 删进行中的对局等于把玩家踢出局 |
 | 分页条隐藏时不要断言页码文本 | 只有一页时分页条不可见，读不到 label |
+| 配置非法值必须报错，不能静默用默认值 | `packages/server/src/config.ts` + `config.test.ts` |
+| 只看宽度的断点覆盖不到横屏，必须补 `max-height` | 667×375 宽度不窄，棋盘会按宽度撑破视口 |
+| 移动端输入框字号必须 ≥16px | 否则 iOS Safari 聚焦时强制放大整页 |
+| 触控目标 ≥40px 高 | `mobile.spec.ts` 逐按钮量像素 |
 | 测试全绿不等于测试有效 | `packages/rules-core/tests/mutation.test.ts`（8 变异）+ `apps/web/tests/e2e/effectiveness.spec.ts`（4 注入） |
 | 两份实现必须独立 | `packages/rules-core/tests/python_oracle.py` 不 import 仓库里的 Python 版 |
 | 改了内核必须同步跨语言差分 | `pnpm test:diff`（TS vs Python 逐手比对） |
@@ -156,11 +160,11 @@ pnpm --filter @jiugong/ai test                # 34 例 AI 场景
 pnpm --filter @jiugong/ai test:mutation        # 8 变异（AI 测试有效性）
 
 pnpm --filter @jiugong/protocol test          # 19 例协议/复算校验 + 观战消息
-pnpm --filter @jiugong/server test            # 148 例房间逻辑 + 观战 + 持久化 + 归档 + 查询 + HTTP + 端到端
+pnpm --filter @jiugong/server test            # 185 例房间逻辑 + 观战 + 持久化 + 归档 + 查询 + 配置 + 端到端
 
 pnpm --filter @jiugong/web typecheck          # Web 类型检查
 pnpm --filter @jiugong/web test              # 10 例 Web 单元测试（纯函数）
-pnpm --filter @jiugong/web test:e2e           # 113 例浏览器验收（含联机、观战、重连、归档、存档、悔棋、回放）
+pnpm --filter @jiugong/web test:e2e           # 148 例浏览器验收（含联机、观战、重连、归档、移动端、存档、悔棋、回放）
 pnpm --filter @jiugong/web dev                # 本地起服务（:5180）
 ```
 

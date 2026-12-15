@@ -5,3 +5,5 @@
 export * from './room.js';
 export * from './server.js';
 export * from './store.js';
+export * from './config.js';
+export * from './query.js';

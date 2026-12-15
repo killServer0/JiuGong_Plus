@@ -107,6 +107,8 @@ JiuGong_Plus/
 | Auto reconnect | ✅ Exponential backoff (600ms→15s cap) |
 | Persistence | ✅ Atomic writes; restart re-derives state from the action stream |
 | Archiving | ✅ Keep latest 50; browse with filter/paging/delete and replay over HTTP |
+| Mobile | ✅ Phone/tablet/landscape breakpoints, 40px+ tap targets |
+| Config | ✅ CLI / env / config-file precedence |
 
 ## Run locally
 

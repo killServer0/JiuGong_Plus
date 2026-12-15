@@ -318,6 +318,10 @@ body {
   display: flex;
   gap: 12px;
   align-items: center;
+  /* 窄屏时自动换行 —— 不加这个，手机上一排按钮会溢出到屏幕外 */
+  flex-wrap: wrap;
+  width: 100%;
+  justify-content: center;
 }
 
 button.jg-btn {
@@ -527,7 +531,15 @@ button.jg-btn:focus-visible {
 }
 
 .jg-replay-slider {
+  /*
+   * ⚠️ `width: 100%` 对 range input 会溢出：浏览器给它默认的 padding 与边框，
+   * 加上 box-sizing 后实际宽度仍可能超过父容器（实测溢出 2px）。
+   * 用 `display: block` + `max-width` 双保险。
+   */
+  display: block;
   width: 100%;
+  max-width: 100%;
+  margin: 0;
   accent-color: var(--jg-select);
 }
 
@@ -709,4 +721,317 @@ button.jg-btn:focus-visible {
   font-size: 12px;
   color: var(--jg-muted);
   font-variant-numeric: tabular-nums;
+}
+
+
+/* ================================================================== *
+ * 移动端适配
+ *
+ * 断点：
+ *   ≤ 640px  平板竖屏 / 大屏手机
+ *   ≤ 420px  普通手机
+ *   ≤ 360px  小屏手机
+ *
+ * 三类问题：
+ *   1. **触控目标太小** —— 按钮低于 44×44 在触屏上很难点准（Apple HIG / WCAG）
+ *   2. **文字自动放大** —— iOS Safari 会把 <16px 的输入框强制放大，导致页面缩放错乱
+ *   3. **固定尺寸溢出** —— 棋盘/列表用 vw 或 vh 时在矮屏上会超出可视区
+ * ================================================================== */
+
+@media (max-width: 640px) {
+  .jg-app {
+    padding: 16px 10px 32px;
+    gap: 12px;
+  }
+
+  .jg-title {
+    font-size: 20px;
+  }
+
+  .jg-subtitle {
+    font-size: 12px;
+  }
+
+  /* 棋盘：宽度跟着视口，但也要受高度约束（矮屏时不溢出） */
+  .jg-board {
+    width: min(94vw, 560px, 68vh);
+    padding: 8px 8px 20px;
+    gap: 10px;
+  }
+
+  /* 宫编号标签在小屏上会与其他宫重叠，缩小并贴边 */
+  .jg-sub-label {
+    font-size: 9px;
+    bottom: -9px;
+    padding: 0 2px;
+  }
+
+  /* 棋子字号：小屏别太大，否则挤在一起 */
+  .jg-mark {
+    font-size: clamp(14px, 4.6vmin, 26px);
+  }
+
+  /* 所有按钮统一到可点尺寸 */
+  .jg-btn {
+    min-height: 40px;
+    padding: 9px 14px;
+    font-size: 13px;
+  }
+
+  /*
+   * 输入框字号必须 ≥16px。
+   * iOS Safari 对 <16px 的 input 会在获得焦点时强制放大整页，
+   * 用户得手动缩回去 —— 这是移动端最常见的「页面乱跳」原因。
+   */
+  .jg-input,
+  .jg-controls input,
+  .jg-controls select,
+  .jg-archive-filter .jg-input {
+    font-size: 16px;
+    min-height: 40px;
+  }
+
+  .jg-status {
+    padding: 8px 12px;
+    font-size: 14px;
+    min-height: 40px;
+  }
+
+  .jg-log {
+    max-height: 32vh;
+    font-size: 12px;
+  }
+
+  /* 归档列表：手机上一行放不下三列，改成两行布局 */
+  .jg-archive {
+    width: 100%;
+  }
+
+  .jg-archive-open {
+    grid-template-columns: 1fr auto;
+    grid-template-areas:
+      'time meta'
+      'who  who';
+    gap: 2px 8px;
+    padding: 8px 10px;
+  }
+
+  .jg-archive-time {
+    grid-area: time;
+  }
+
+  .jg-archive-who {
+    grid-area: who;
+    font-weight: 600;
+  }
+
+  .jg-archive-meta {
+    grid-area: meta;
+  }
+
+  .jg-archive-del {
+    padding: 0 10px;
+    font-size: 12px;
+    min-width: 52px;
+  }
+
+  .jg-archive-list {
+    max-height: 52vh;
+  }
+
+  /* 回放控制条：手机上按钮较多，允许换行且缩小间距 */
+  .jg-replay {
+    width: 100%;
+  }
+
+  .jg-replay-controls {
+    gap: 4px;
+  }
+
+  .jg-replay-controls .jg-btn {
+    min-width: 38px;
+    padding: 8px;
+    font-size: 13px;
+  }
+
+  .jg-replay-board {
+    width: 100%;
+    gap: 8px;
+    padding: 8px 8px 20px;
+  }
+}
+
+@media (max-width: 420px) {
+  .jg-app {
+    padding: 12px 8px 28px;
+  }
+
+  .jg-board {
+    width: min(96vw, 480px, 62vh);
+    gap: 7px;
+    padding: 6px 6px 18px;
+  }
+
+  .jg-title {
+    font-size: 18px;
+  }
+
+  /* 控件按钮挤满宽度，避免每行只放一个还留白 */
+  .jg-controls {
+    gap: 8px;
+  }
+
+  .jg-controls .jg-btn {
+    flex: 1 1 auto;
+    min-width: 72px;
+  }
+
+  /* 联机参数输入框：一行一个，占满宽度 */
+  .jg-controls input {
+    flex: 1 1 100%;
+  }
+
+  .jg-mark {
+    font-size: clamp(12px, 4.2vmin, 22px);
+  }
+
+  .jg-sub-label {
+    font-size: 8px;
+    bottom: -8px;
+  }
+
+  .jg-archive-filter {
+    gap: 6px;
+  }
+
+  .jg-archive-filter input.jg-input {
+    min-width: 100px;
+  }
+}
+
+@media (max-width: 360px) {
+  .jg-title {
+    font-size: 17px;
+  }
+
+  .jg-board {
+    width: min(98vw, 420px, 56vh);
+    gap: 5px;
+  }
+
+  .jg-btn {
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+
+  .jg-mark {
+    font-size: clamp(11px, 3.9vmin, 19px);
+  }
+}
+
+/*
+ * 矮屏（横屏手机、分屏窗口）。
+ *
+ * ⚠️ 只看宽度的断点覆盖不到横屏：667×375 的宽度是 667，
+ * 不满足 max-width: 640px，于是棋盘按宽度算成 614px 高 —— 超出视口 375px。
+ * 这里按**高度**判断，把棋盘尺寸交给 vh。
+ */
+@media (max-height: 560px) {
+  .jg-app {
+    padding: 8px 10px 16px;
+    gap: 8px;
+  }
+
+  .jg-title {
+    font-size: 17px;
+  }
+
+  .jg-subtitle {
+    display: none; /* 矮屏上副标题纯占空间 */
+  }
+
+  .jg-board {
+    width: min(56vh, 92vw);
+    padding: 6px 6px 18px;
+    gap: 6px;
+  }
+
+  .jg-mark {
+    font-size: clamp(10px, 3.4vmin, 18px);
+  }
+
+  .jg-sub-label {
+    font-size: 8px;
+    bottom: -8px;
+  }
+
+  .jg-status {
+    min-height: 34px;
+    padding: 6px 10px;
+    font-size: 13px;
+  }
+
+  .jg-log {
+    max-height: 22vh;
+    font-size: 12px;
+  }
+
+  .jg-btn {
+    min-height: 34px;
+    padding: 6px 12px;
+    font-size: 13px;
+  }
+
+  .jg-replay-board {
+    width: min(52vh, 92vw);
+    gap: 6px;
+    padding: 6px 6px 18px;
+  }
+}
+
+/* 触屏设备：去掉 hover 效果（触屏上 hover 会「粘住」） */
+@media (hover: none) {
+  .jg-btn:hover,
+  .jg-archive-open:hover,
+  .jg-archive-del:hover {
+    /* 保持原样，不因触摸而变色 */
+    border-color: var(--jg-line);
+    background: var(--jg-surface);
+    color: inherit;
+  }
+
+  /* 触屏上点击反馈靠 :active 更准 */
+  .jg-btn:active,
+  .jg-archive-open:active {
+    background: color-mix(in srgb, var(--jg-select) 12%, var(--jg-surface));
+  }
+}
+
+/*
+ * 触屏上删除按钮的可点区域要更大。
+ * 用 pointer: coarse 判断，比按宽度判断更准（触屏笔记本也算）。
+ */
+@media (pointer: coarse) {
+  .jg-archive-del {
+    min-width: 56px;
+    min-height: 44px;
+  }
+
+  .jg-cell {
+    /* 格子本身是按钮，触屏上不要有 300ms 延迟的默认行为 */
+    touch-action: manipulation;
+  }
+
+  .jg-btn,
+  .jg-archive-open {
+    touch-action: manipulation;
+  }
+}
+
+/* 尊重用户的「减少动效」偏好 */
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }
