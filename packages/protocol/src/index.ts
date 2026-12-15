@@ -75,6 +75,8 @@ export interface RoomInfo {
   readonly yourSeat: Player | 0;
   /** 当前观战者 id 列表（不含自己时也会包含他人） */
   readonly spectators: readonly PlayerId[];
+  /** 观战者显示名（与 `spectators` 同序，可选） */
+  readonly spectatorNames?: readonly string[];
 }
 
 /** 观战者座位常量 —— 比魔法数字 0 更可读 */
@@ -120,8 +122,22 @@ export type ServerMessage =
        */
       readonly type: 'spectators';
       readonly roomId: RoomId;
+      /** 观战者 id 列表（保持兼容） */
       readonly spectators: readonly PlayerId[];
+      /**
+       * 观战者显示名（与 `spectators` 同序）。
+       *
+       * 单独给一份而不是把 `spectators` 改成对象数组：
+       * 前者是破坏性改动，会让旧客户端解析失败；加字段则是向后兼容的。
+       */
+      readonly names?: readonly string[];
     };
+
+/** 观战者条目（服务器内部与 welcome 用） */
+export interface SpectatorInfo {
+  readonly playerId: PlayerId;
+  readonly name: string;
+}
 
 /** 带序号的动作（重放时按 seq 顺序应用） */
 export interface RecordedAction {

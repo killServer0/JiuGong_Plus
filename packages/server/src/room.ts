@@ -131,6 +131,15 @@ export function spectatorIds(room: Room): PlayerId[] {
   return [...room.spectators.keys()];
 }
 
+/**
+ * 观战者显示名（与 `spectatorIds` 同序）。
+ *
+ * 没有设置名字时回退到 id —— 界面上总比显示空白好。
+ */
+export function spectatorNames(room: Room): string[] {
+  return [...room.spectators.values()].map((s) => s.name || s.playerId);
+}
+
 /** 玩家入座 */
 export function joinRoom(room: Room, playerId: PlayerId, name = ''): Player {
   const existing = seatOf(room, playerId);

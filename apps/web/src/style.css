@@ -568,16 +568,71 @@ button.jg-btn:focus-visible {
   cursor: pointer;
 }
 
-/* ---------- 观战者数量 ---------- */
+/* ---------- 观战条 ---------- */
 .jg-spectators {
   width: 100%;
-  padding: 5px 12px;
+  padding: 6px 12px;
   border-radius: 8px;
   border: 1px dashed var(--jg-line);
   background: var(--jg-surface);
   color: var(--jg-muted);
   font-size: 12px;
-  text-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.jg-spectators-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+/* 自己观战时：整条换成蓝色系，一眼区分「我在看」而不是「我在下」 */
+.jg-spectators[data-self='true'] {
+  border-style: solid;
+  border-color: var(--jg-select);
+  background: color-mix(in srgb, var(--jg-select) 7%, var(--jg-surface));
+  color: var(--jg-select);
+}
+
+.jg-spectators-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--jg-select);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+/*
+ * 观战时的棋盘只读视觉提示。
+ *
+ * 只降低格子边框对比度 —— **不要整体降低透明度**：
+ * 观战者要看清楚局面，把棋子也搞淡就没意义了。
+ */
+.jg-board[data-readonly='true'] .jg-cell {
+  cursor: default;
+}
+
+.jg-board[data-readonly='true'] .jg-sub {
+  border-color: var(--jg-line-soft);
+}
+
+.jg-board[data-readonly='true'] .jg-cell:hover {
+  /* 观战时不要有"可以落子"的悬停反馈 */
+  background: transparent;
+}
+
+/* 观战者的状态条：左侧竖线标识 */
+.jg-status[data-spectator='true'] {
+  border-left: 3px solid var(--jg-select);
+  color: var(--jg-select);
 }
 
 /* ---------- 归档浏览 ---------- */

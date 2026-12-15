@@ -16,7 +16,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit",
-    "start": "node --experimental-strip-types src/main.ts"
+    "start": "node --experimental-strip-types src/main.ts",
+    "smoke": "npx --yes tsx src/smoke.ts"
   },
   "dependencies": {
     "@jiugong/protocol": "workspace:*",

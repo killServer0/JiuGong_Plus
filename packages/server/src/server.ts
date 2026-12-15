@@ -40,6 +40,7 @@ import {
   roomSummary,
   setOnline,
   spectatorIds,
+  spectatorNames,
   submitAction,
   type Room,
 } from './room.js';
@@ -393,6 +394,7 @@ export class GameServer {
       type: 'spectators',
       roomId: room.roomId,
       spectators: spectatorIds(room),
+      names: spectatorNames(room),
     });
   }
 
@@ -487,6 +489,7 @@ export class GameServer {
             seat2: room.seat2?.playerId ?? null,
             yourSeat: seat,
             spectators: spectatorIds(room),
+            spectatorNames: spectatorNames(room),
           },
           actions: room.actions,
           snapshot: room.state,

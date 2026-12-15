@@ -93,8 +93,12 @@ export class GameView {
   private aiThinking = false;
   /** 联机状态条 */
   private onlineEl: HTMLDivElement | null = null;
-  /** 观战者数量提示 */
+  /** 观战条（数量 / 身份 / 名单） */
   private spectatorEl: HTMLDivElement | null = null;
+  /** 自己的显示名（用于在观战名册里区分自己） */
+  private selfName = '';
+  /** 是否处于观战视角（影响状态条文案） */
+  private isSpectatorView = false;
 
   constructor(root: HTMLElement, private readonly cb: ViewCallbacks) {
     this.root = root;
@@ -223,11 +227,17 @@ export class GameView {
       }
     }
 
+    // 观战时前置身份标记，避免误以为轮到自己
+    if (this.isSpectatorView) {
+      parts.unshift('观战');
+    }
+
     this.statusEl.textContent = parts.join(' · ');
     this.statusEl.dataset['turn'] = String(state.turn);
     this.statusEl.dataset['chooser'] = String(state.chooser);
     this.statusEl.dataset['forced'] = String(state.forced);
     this.statusEl.dataset['status'] = state.status;
+    this.statusEl.dataset['spectator'] = this.isSpectatorView ? 'true' : 'false';
   }
 
   private renderBoard(state: GameState): void {
@@ -282,14 +292,23 @@ export class GameView {
   }
 
   /**
-   * 显示观战者数量。
+   * 更新观战条。
    *
-   * 只显示数量不列名字：联机房间可能有很多观战者，列出来会挤爆状态条。
+   * 两种情形显示不同内容：
+   *   - **自己是观战者** → 「观战中」徽章 + 其他人名单，同时在棋盘上加只读标记
+   *   - **自己是玩家** → 只显示有多少人在看
+   *
+   * @param names 观战者显示名（与自己在不在里面无关，是完整名册）
+   * @param selfIsSpectator 自己是否是观战者
    */
-  setSpectatorCount(count: number): void {
-    if (count <= 0) {
+  setSpectators(names: readonly string[], selfIsSpectator: boolean): void {
+    const count = names.length;
+
+    // 自己不是观战者、也没有别人在看 → 不显示
+    if (count === 0 && !selfIsSpectator) {
       this.spectatorEl?.remove();
       this.spectatorEl = null;
+      this.clearSpectatorView();
       return;
     }
 
@@ -299,7 +318,66 @@ export class GameView {
       this.spectatorEl.setAttribute('data-testid', 'spectator-count');
       this.root.insertBefore(this.spectatorEl, this.statusEl);
     }
-    this.spectatorEl.textContent = `${count} 人观战`;
+
+    this.spectatorEl.replaceChildren();
+    this.spectatorEl.dataset['self'] = selfIsSpectator ? 'true' : 'false';
+
+    if (selfIsSpectator) {
+      // 自己观战：突出身份，避免误以为轮到自己
+      const badge = document.createElement('span');
+      badge.className = 'jg-spectators-badge';
+      badge.textContent = '观战中 · 只读';
+      badge.setAttribute('data-testid', 'spectator-badge');
+      this.spectatorEl.append(badge);
+    }
+
+    const text = document.createElement('span');
+    text.className = 'jg-spectators-text';
+
+    if (count === 0) {
+      // 自己刚进来，名册还没广播到
+      text.textContent = '暂无其他观战者';
+    } else if (selfIsSpectator) {
+      // 名单里包含自己，标出来
+      const others = names.filter((n) => n !== this.selfName);
+      text.textContent =
+        others.length > 0
+          ? `${count} 人在看：${this.formatNames(names)}`
+          : `只有你在看`;
+    } else {
+      text.textContent = `${count} 人观战`;
+    }
+
+    this.spectatorEl.append(text);
+    this.spectatorEl.title = names.join('、');
+
+    // 观战时给棋盘加只读视觉标记 + 状态条文案
+    this.isSpectatorView = selfIsSpectator;
+    this.applySpectatorView(selfIsSpectator);
+    this.renderStatus(this.state);
+  }
+
+  /** 记录自己的显示名（用于在名册里区分自己） */
+  setSelfName(name: string): void {
+    this.selfName = name;
+  }
+
+  /** 名字太多时截断，避免撑爆一行 */
+  private formatNames(names: readonly string[]): string {
+    const MAX = 4;
+    if (names.length <= MAX) return names.join('、');
+    return `${names.slice(0, MAX).join('、')} 等 ${names.length} 人`;
+  }
+
+  /** 给棋盘加/去只读标记 */
+  private applySpectatorView(on: boolean): void {
+    if (this.boardEl) {
+      this.boardEl.dataset['readonly'] = on ? 'true' : 'false';
+    }
+  }
+
+  private clearSpectatorView(): void {
+    this.applySpectatorView(false);
   }
 
   /** 联机状态提示（显示在状态条上方） */
@@ -681,9 +759,10 @@ export class GameController {
       onOpponent: (online) => {
         this.view.addLog('info', online ? '对手已上线' : '对手已离线');
       },
-      onSpectators: (spectators) => {
-        // 观战者数量显示在状态条上（不写进走子记录，避免刷屏）
-        this.view.setSpectatorCount(spectators.length);
+      onSpectators: (_spectators, names) => {
+        // 观战条显示在状态条上方（不写进走子记录，避免刷屏）
+        this.view.setSelfName(this.options.playerId ?? '');
+        this.view.setSpectators(names, this.options.spectator === true);
       },
       onDiverged: (detail) => {
         this.view.addLog('error', '状态分歧：' + detail);

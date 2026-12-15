@@ -14,6 +14,8 @@
     "typecheck": "pnpm -r typecheck",
     "test:rules": "pnpm --filter @jiugong/rules-core test",
     "test:mutation": "pnpm --filter @jiugong/rules-core test:mutation",
-    "test:diff": "pnpm --filter @jiugong/rules-core test:diff"
+    "test:diff": "pnpm --filter @jiugong/rules-core test:diff",
+    "smoke": "pnpm --filter @jiugong/server smoke",
+    "test:all": "pnpm -r test && pnpm --filter @jiugong/web test:e2e"
   }
 }
