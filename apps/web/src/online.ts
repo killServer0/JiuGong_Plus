@@ -87,6 +87,19 @@ export class OnlineClient {
     return this.actions.length;
   }
 
+  /**
+   * 服务端的完整动作流（副本）。
+   *
+   * 联机模式下客户端**本地不预演**，所以动作历史不能像单机那样在 apply() 里记录。
+   * 真正的历史在这里 —— 由服务器广播的 `RecordedAction` 累积而来，
+   * 与服务器复算校验用的是同一份数据。
+   *
+   * 导出存档 / 回放都用它，而不是 controller 的 actionHistory。
+   */
+  getActions(): Action[] {
+    return this.actions.map((r) => r.action);
+  }
+
   /** 连接并加入房间 */
   connect(): void {
     this.setStatus('connecting');

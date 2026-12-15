@@ -102,6 +102,7 @@ JiuGong_Plus/
 | Game saves | ✅ Export/import JSON, kernel replay validates bad saves |
 | Undo | ✅ Kernel replay based, disabled in online mode |
 | Replay | ✅ Step/scrub/speed control, read-only board; open a save file to replay |
+| Online export/replay | ✅ History sourced from the server action stream |
 
 ## Run locally
 

@@ -18,6 +18,7 @@
 | 回放棋盘必须复用 `.jg-sub` 结构 | `apps/web/src/replay.ts`（避免宫容器被主棋盘样式撑爆） |
 | 回放帧必须与「走前 N 步」一致 | `packages/rules-core/tests/replay.test.ts` |
 | 「回放存档」不得改动当前对局（与「导入」的区别） | `apps/web/tests/e2e/replay-file.spec.ts` |
+| 动作历史必须走统一入口 `getActions()`（联机时数据源不同） | `apps/web/src/view.ts` + `online-history.spec.ts` |
 | 测试全绿不等于测试有效 | `packages/rules-core/tests/mutation.test.ts`（8 变异）+ `apps/web/tests/e2e/effectiveness.spec.ts`（4 注入） |
 | 两份实现必须独立 | `packages/rules-core/tests/python_oracle.py` 不 import 仓库里的 Python 版 |
 | 改了内核必须同步跨语言差分 | `pnpm test:diff`（TS vs Python 逐手比对） |
@@ -143,7 +144,7 @@ pnpm --filter @jiugong/protocol test          # 13 例协议/复算校验
 pnpm --filter @jiugong/server test            # 20 例房间逻辑 + 端到端
 
 pnpm --filter @jiugong/web typecheck          # Web 类型检查
-pnpm --filter @jiugong/web test:e2e           # 73 例浏览器验收（含联机、存档、悔棋、回放）
+pnpm --filter @jiugong/web test:e2e           # 78 例浏览器验收（含联机、存档、悔棋、回放）
 pnpm --filter @jiugong/web dev                # 本地起服务（:5180）
 ```
 

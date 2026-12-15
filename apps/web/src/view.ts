@@ -491,15 +491,26 @@ export class GameController {
 
   /** 本局已走的动作数（供测试与 UI 读取） */
   getActionCount(): number {
-    return this.actionHistory.length;
+    // 与 getActions() 用同一数据源 —— 联机时历史在 online 里
+    return this.getActions().length;
   }
 
   /**
-   * 本局动作历史的**副本**（供回放使用）。
+   * 本局动作历史的**副本**（供导出 / 回放使用）。
+   *
+   * ⚠️ 联机模式的数据源不同：
+   *   - 单机：`actionHistory`（apply() 里累积）
+   *   - 联机：`online.getActions()`（服务器广播的动作流）
+   *
+   * 联机时客户端本地不预演，apply() 直接 return，`actionHistory` 是空的。
+   * 若这里只读 `actionHistory`，联机局导出会得到空存档、回放也只能看到空棋盘。
    *
    * 返回副本而不是内部数组：调用方（回放器）不应篡改进行中的对局历史。
    */
   getActions(): Action[] {
+    if (this.options.mode === 'online') {
+      return this.online?.getActions() ?? [];
+    }
     return [...this.actionHistory];
   }
 
@@ -543,12 +554,22 @@ export class GameController {
   }
 
   /**
+   * 联机动作流是否可用（供调试与测试）。
+   *
+   * 联机模式的历史来自服务器，不是本地 apply() —— 单独暴露便于断言。
+   */
+  getOnlineActions(): Action[] {
+    return this.online?.getActions() ?? [];
+  }
+
+  /**
    * 导出本局存档（JSON 字符串）。
    *
    * 只导出动作序列 —— 局面由内核复算，不存冗余状态。
    */
   exportGame(): string {
-    const save = exportSave(this.actionHistory, {
+    // 用 getActions() 而不是 actionHistory —— 联机时历史在 online 里
+    const save = exportSave(this.getActions(), {
       playerA: 'A',
       playerB: this.options.mode === 'pve' ? `AI（${this.options.difficulty.name}）` : 'B',
       startedAt: this.startedAt,
