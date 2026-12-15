@@ -34,6 +34,7 @@ const server = new GameServer(config.port, {
   store: store ?? undefined,
   maxSpectators: config.maxSpectators,
   maxArchived: config.maxArchived,
+  trustProxy: config.trustProxy,
 });
 
 await server.listen();

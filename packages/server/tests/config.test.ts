@@ -266,6 +266,7 @@ describe('describeConfig', () => {
       maxSpectators: 0,
       maxArchived: 0,
       dataDir: null,
+      trustProxy: false,
       source: 'args',
     });
     const text = lines.join('\n');
@@ -280,6 +281,7 @@ describe('describeConfig', () => {
       maxSpectators: 10,
       maxArchived: 50,
       dataDir: './data',
+      trustProxy: true,
       source: 'env',
     });
     const text = lines.join('\n');
@@ -288,4 +290,69 @@ describe('describeConfig', () => {
     expect(text).toContain('50 场');
     expect(text).toContain('env');
   });
+
+
+describe('trustProxy 配置', () => {
+  it('默认关闭（直连模式）', () => {
+    const r = baseline();
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.config.trustProxy).toBe(false);
+  });
+
+  it('--trustProxy 开启', () => {
+    const r = baseline(['--trustProxy']);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.config.trustProxy).toBe(true);
+  });
+
+  it('--trustProxy=false 显式关闭', () => {
+    const r = baseline(['--trustProxy=false']);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.config.trustProxy).toBe(false);
+  });
+
+  it('TRUST_PROXY 环境变量', () => {
+    const r = baseline([], { TRUST_PROXY: 'true' });
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.config.trustProxy).toBe(true);
+  });
+
+  it('TRUST_PROXY=0 视为关闭', () => {
+    const r = baseline([], { TRUST_PROXY: '0' });
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.config.trustProxy).toBe(false);
+  });
+
+  it('配置文件里的布尔值', () => {
+    const r = loadConfig(
+      ['--config=cfg.json'],
+      {},
+      fakeFs({ 'cfg.json': JSON.stringify({ trustProxy: true }) }),
+    );
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.config.trustProxy).toBe(true);
+  });
+
+  it('describeConfig 显示是否信任反代', () => {
+    const on = describeConfig({
+      port: 1,
+      maxSpectators: 1,
+      maxArchived: 1,
+      dataDir: null,
+      trustProxy: true,
+      source: 'args',
+    }).join('\n');
+    expect(on).toContain('X-Forwarded-For');
+
+    const off = describeConfig({
+      port: 1,
+      maxSpectators: 1,
+      maxArchived: 1,
+      dataDir: null,
+      trustProxy: false,
+      source: 'args',
+    }).join('\n');
+    expect(off).toContain('直连');
+  });
+});
 });

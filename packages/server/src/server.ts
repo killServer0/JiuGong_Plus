@@ -79,6 +79,14 @@ export interface GameServerOptions {
   readonly idleRoomMs?: number | undefined;
   /** 单 IP 最大连接数，默认 30；0 = 不限 */
   readonly maxConnPerIp?: number | undefined;
+  /**
+   * 是否信任反向代理的 `X-Forwarded-For`。
+   *
+   * 部署在 nginx / Caddy / Cloudflare 后面时**必须开启**，
+   * 否则所有客户端会被当成同一个 IP，按 IP 限流就失效了。
+   * 直连（无代理）时保持关闭 —— 该头可被伪造。
+   */
+  readonly trustProxy?: boolean | undefined;
 }
 
 export class GameServer {
@@ -95,6 +103,8 @@ export class GameServer {
   private readonly idleRoomMs: number;
   /** 单个 IP 的最大连接数（0 = 不限） */
   private readonly maxConnPerIp: number;
+  /** 是否信任反向代理的 X-Forwarded-For（默认否，防伪造） */
+  private readonly trustProxy: boolean;
   /** 每 IP 当前连接数 */
   private readonly ipCount = new Map<string, number>();
   /** 心跳定时器 */
@@ -113,6 +123,7 @@ export class GameServer {
     this.maxArchived = options.maxArchived ?? DEFAULT_MAX_ARCHIVED;
     this.idleRoomMs = options.idleRoomMs ?? 30 * 60_000; // 30 分钟
     this.maxConnPerIp = options.maxConnPerIp ?? 30;
+    this.trustProxy = options.trustProxy ?? false;
     this.httpServer = createServer((req, res) => {
       void this.handleHttp(req, res);
     });
@@ -122,7 +133,7 @@ export class GameServer {
       // 正常消息不到 1KB；64KB 足够，同时挡住「一条大包吃掉内存」的攻击
       maxPayload: 64 * 1024,
     });
-    this.wss.on('connection', (socket) => this.onConnection(socket));
+    this.wss.on('connection', (socket, req) => this.onConnection(socket, req));
   }
 
   /**
@@ -444,6 +455,33 @@ export class GameServer {
   }
 
   /**
+   * 取客户端 IP。
+   *
+   * ⚠️ 在反向代理后面（nginx / Caddy / Cloudflare），`remoteAddress`
+   * 是**代理的** IP，所有客户端看起来都来自同一个地址 —— 那样按 IP 限流
+   * 会变成「全球共享 30 个连接」，直接把所有人锁在门外。
+   *
+   * 所以从 `X-Forwarded-For` 取真实 IP（取最左边那个，即最初的客户端）。
+   *
+   * 安全提示：`X-Forwarded-For` 可被伪造。只有当服务**确实在可信代理后面**
+   * 时才应启用（`--trustProxy`）。默认关闭，用 remoteAddress。
+   */
+  private clientIp(socket: WebSocket, req?: IncomingMessage): string {
+    const raw = (socket as unknown as { _socket?: { remoteAddress?: string } })._socket;
+    const direct = raw?.remoteAddress ?? 'unknown';
+
+    if (!this.trustProxy) return direct;
+
+    const header = req?.headers['x-forwarded-for'];
+    const value = Array.isArray(header) ? header[0] : header;
+    if (!value) return direct;
+
+    // X-Forwarded-For 可能是 "client, proxy1, proxy2" —— 取第一个
+    const first = value.split(',')[0]?.trim();
+    return first || direct;
+  }
+
+  /**
    * 标记房间有活动。
    *
    * 回收逻辑靠这个时间戳判断「空房间该不该删」——
@@ -547,10 +585,8 @@ export class GameServer {
     };
   }
 
-  private onConnection(socket: WebSocket): void {
-    // 取对端 IP（兼容反代：优先 X-Forwarded-For）
-    const req = (socket as unknown as { _socket?: { remoteAddress?: string } })._socket;
-    const ip = req?.remoteAddress ?? 'unknown';
+  private onConnection(socket: WebSocket, req?: IncomingMessage): void {
+    const ip = this.clientIp(socket, req);
 
     /* ---- 单 IP 连接数限制 ---- */
     if (this.maxConnPerIp > 0) {

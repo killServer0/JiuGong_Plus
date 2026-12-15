@@ -28,6 +28,8 @@ export interface ServerConfig {
   readonly maxArchived: number;
   /** 持久化目录；null 表示不持久化 */
   readonly dataDir: string | null;
+  /** 是否信任反向代理的 X-Forwarded-For */
+  readonly trustProxy: boolean;
   /** 配置文件路径（用于日志） */
   readonly source: 'args' | 'env' | 'file' | 'default';
 }
@@ -38,6 +40,7 @@ export const DEFAULT_CONFIG: ServerConfig = {
   maxSpectators: DEFAULT_MAX_SPECTATORS,
   maxArchived: DEFAULT_MAX_ARCHIVED,
   dataDir: './jiugong-data',
+  trustProxy: false,
   source: 'default',
 };
 
@@ -73,6 +76,19 @@ export function loadConfig(
   /* ---- 1. 配置文件（最低优先级，先读）---- */
   const configPath = pickArgValue(argv, 'config') ?? env['JIUQONG_CONFIG'] ?? null;
   const fileConfig = configPath ? readConfigFile(configPath, readFile) : null;
+
+  // 布尔型：--trustProxy / TRUST_PROXY / 配置文件
+  const boolValue = (argName: string, envName: string, fileValue: unknown, fallback: boolean): boolean => {
+    const a = pickArgValue(argv, argName);
+    // 标志存在即为真（--trustProxy 不带值时 pickArgValue 返回空串）；
+    // 只有显式写 =false / =0 才算关闭
+    if (a !== null) return a !== 'false' && a !== '0';
+    const e = env[envName];
+    if (e !== undefined && e !== '') return e !== 'false' && e !== '0';
+    if (typeof fileValue === 'boolean') return fileValue;
+    if (typeof fileValue === 'string') return fileValue !== 'false' && fileValue !== '0';
+    return fallback;
+  };
 
   /* ---- 2. 环境变量 ---- */
   /* ---- 3. 命令行参数 ---- */
@@ -142,7 +158,9 @@ export function loadConfig(
   // 判断配置来源（用于启动日志）
   const source: ServerConfig['source'] =
     argv.some((a) => a.startsWith('--')) ? 'args'
-    : Object.keys(env).some((k) => ['PORT', 'MAX_SPECTATORS', 'MAX_ARCHIVED', 'DATA_DIR'].includes(k))
+    : Object.keys(env).some((k) =>
+          ['PORT', 'MAX_SPECTATORS', 'MAX_ARCHIVED', 'DATA_DIR', 'TRUST_PROXY'].includes(k),
+        )
       ? 'env'
       : fileConfig
         ? 'file'
@@ -155,6 +173,7 @@ export function loadConfig(
       maxSpectators: specResult.value,
       maxArchived: archResult.value,
       dataDir,
+      trustProxy: boolValue('trustProxy', 'TRUST_PROXY', fileConfig?.['trustProxy'], DEFAULT_CONFIG.trustProxy),
       source,
     },
   };
@@ -272,6 +291,7 @@ export function describeConfig(config: ServerConfig): string[] {
     `观战者上限   : ${config.maxSpectators === 0 ? '不限' : `${config.maxSpectators} 人`}`,
     `归档保留     : ${config.maxArchived === 0 ? '不限' : `${config.maxArchived} 场`}`,
     `数据目录     : ${config.dataDir ?? '（不持久化）'}`,
+    `信任反代头   : ${config.trustProxy ? '是（读 X-Forwarded-For）' : '否（直连模式）'}`,
     `配置来源     : ${config.source}`,
   ];
 }

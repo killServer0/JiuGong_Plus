@@ -37,6 +37,7 @@ pnpm --filter @jiugong/web dev
 | `--maxSpectators` | `MAX_SPECTATORS` | `10` | 单房间观战上限，0 = 不限 |
 | `--maxArchived` | `MAX_ARCHIVED` | `50` | 归档保留场数，0 = 不限 |
 | `--dataDir` | `DATA_DIR` | `./jiugong-data` | 持久化目录，`off` = 不持久化 |
+| `--trustProxy` | `TRUST_PROXY` | 关闭 | 信任反向代理的 `X-Forwarded-For`（部署在 nginx/Caddy 后面**必须开启**） |
 | `--config` | `JIUQONG_CONFIG` | — | 配置文件路径（JSON） |
 
 ### 用法示例
@@ -104,6 +105,104 @@ New-NetFirewallRule -DisplayName "JiuGong Server" -Direction Inbound `
 
 ---
 
+## 公网部署（朋友之间远程玩）
+
+### 房间机制
+
+本作采用 **YGOMobile 式房间号**，没有账号系统：
+
+1. 大家填**同一个房间号**就进同一房间
+2. 进房可选「上桌」或「只想观战」
+3. **想上桌但满座 → 自动转观战**，并提示「等人离桌后可以点『上桌』」
+4. 有人离桌后，观战者可以**随时上桌**
+5. 对局已开始也能**中途加入观战**，进来就看到当前进度
+
+这意味着：你只要把地址和房号告诉朋友，他们自己就能组局、换人、围观。
+
+### 推荐拓扑：Caddy 反向代理（自动 TLS）
+
+不要让 Node 直接暴露公网 —— 明文 `ws://` 会被中间人嗅探。用 Caddy 终结 TLS：
+
+```
+朋友浏览器 ──wss://jiugong.example.com──> Caddy ──ws://127.0.0.1:5181──> Node
+```
+
+`Caddyfile`：
+
+```caddy
+jiugong.example.com {
+    # WebSocket 需要透传升级头
+    reverse_proxy /ws* 127.0.0.1:5181
+    reverse_proxy /*   127.0.0.1:5181
+
+    # 把真实客户端 IP 传给后端（限流靠它）
+    reverse_proxy {
+        to 127.0.0.1:5181
+        header_up X-Forwarded-For {remote_host}
+    }
+}
+```
+
+启动：
+
+```bash
+caddy run --config Caddyfile
+```
+
+Caddy 会自动申请并续期 Let's Encrypt 证书，无需手工处理。
+
+### 关键：开 `--trustProxy`
+
+**在反向代理后面必须开这个开关**：
+
+```bash
+node --experimental-strip-types packages/server/src/main.ts --trustProxy
+```
+
+原因：代理后面 `remoteAddress` 是**代理的** IP，所有客户端看起来都来自同一个地址。
+按 IP 限流会变成「全球共享 30 个连接」，直接把所有人锁在门外。
+
+开启后服务器读 `X-Forwarded-For` 取真实 IP（取最左边，即最初的客户端）。
+
+> 安全提示：`X-Forwarded-For` 可被伪造。**只在确实有代理时开启**，
+> 直连公网时保持关闭（默认）。
+
+启动日志会显示当前模式：
+
+```
+信任反代头   : 是（读 X-Forwarded-For）
+```
+
+### 安全清单
+
+| 项 | 状态 | 说明 |
+|---|---|---|
+| TLS | ✅ 由 Caddy 提供 | 不自己做证书，避免续期问题 |
+| 消息大小上限 | ✅ 64KB | 挡住「一条大包吃掉内存」 |
+| 单 IP 连接上限 | ✅ 默认 30（需 `--trustProxy`） | 挡住「一个人开几千连接」 |
+| 心跳 | ✅ 30 秒 | 及时清理幽灵连接 |
+| 房间回收 | ✅ 30 分钟无人在线 | 防内存只增不减 |
+| 房间密码 | ❌ 未实现 | 房号即「口令」，猜不到就进不来 |
+| 归档接口鉴权 | ❌ 公开 | 归档是战绩，如需限制请在代理层加 Basic Auth |
+
+### 归档接口的保护
+
+`/archive` 与 `DELETE /archive/:id` 目前**无鉴权**。如果不想公开，在 Caddy 上加：
+
+```caddy
+jiugong.example.com {
+    @archive path /archive*
+    basicauth @archive {
+        admin $2a$14$<bcrypt-hash>
+    }
+    reverse_proxy 127.0.0.1:5181
+}
+```
+
+用 `caddy hash-password` 生成哈希。
+
+---
+
 ## 长期运行
 
 ### systemd（Linux）
@@ -121,6 +220,8 @@ WorkingDirectory=/opt/jiugong
 ExecStart=/usr/bin/node --experimental-strip-types packages/server/src/main.ts
 Environment=PORT=5181
 Environment=DATA_DIR=/var/lib/jiugong
+# 部署在 Caddy/nginx 后面时必须加
+Environment=TRUST_PROXY=1
 Restart=on-failure
 RestartSec=5
 
@@ -274,6 +375,11 @@ curl -X DELETE 'http://127.0.0.1:5181/archive/<roomId>'
 ### 观战人数已满
 
 默认上限 10 人。需要更多请用 `--maxSpectators` 调高（0 = 不限）。
+
+### 所有人都被提示「连接数已达上限」
+
+说明**开了反向代理但没开 `--trustProxy`** —— 所有客户端被当成同一个 IP。
+加上 `--trustProxy` 重启即可。
 
 ### 重启后对局消失
 
