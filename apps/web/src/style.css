@@ -438,3 +438,102 @@ button.jg-btn:focus-visible {
   opacity: 0.45;
   cursor: not-allowed;
 }
+
+/* ---------- 回放面板 ---------- */
+.jg-replay {
+  width: min(92vw, 520px);
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.jg-replay-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.jg-replay-head strong {
+  font-size: 15px;
+}
+
+.jg-replay-step {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--jg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.jg-btn--ghost {
+  background: transparent;
+}
+
+/*
+ * 回放棋盘。
+ *
+ * 宫直接复用主棋盘的 .jg-sub / .jg-sub-label，
+ * 所以这里只需要给「大棋盘」定尺寸，不必管宫内部的网格。
+ */
+.jg-replay-board {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+  gap: 14px;
+  padding: 12px 12px 26px;
+  border: 2px solid var(--jg-ink);
+  border-radius: 10px;
+  background: var(--jg-surface);
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  box-sizing: border-box;
+}
+
+/* 回放里所有格子只读 */
+.jg-replay-board .jg-cell {
+  cursor: default;
+  pointer-events: none;
+}
+
+.jg-replay-board .jg-cell .jg-mark {
+  font-size: clamp(12px, 2.4vw, 18px);
+}
+
+.jg-replay-board .jg-sub--captured {
+  border-color: var(--jg-select);
+  border-style: solid;
+  background: color-mix(in srgb, var(--jg-select) 10%, transparent);
+}
+
+.jg-replay-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.jg-replay-controls .jg-btn {
+  min-width: 42px;
+  padding: 6px 10px;
+  font-size: 14px;
+}
+
+.jg-btn--primary {
+  background: var(--jg-select);
+  border-color: var(--jg-select);
+  color: #fff;
+  min-width: 68px;
+}
+
+.jg-replay-slider {
+  width: 100%;
+  accent-color: var(--jg-select);
+}
+
+.jg-replay-desc {
+  min-height: 20px;
+  font-size: 13px;
+  color: var(--jg-ink);
+  text-align: center;
+}

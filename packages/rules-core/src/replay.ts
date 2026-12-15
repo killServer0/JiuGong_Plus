@@ -297,3 +297,72 @@ export function undoToDecisionBy(
     undone: actions.length,
   };
 }
+
+/* ------------------------------------------------------------------ *
+ * 回放帧
+ *
+ * 回放器需要「任意一步的局面」，而 replay() 只给终局。
+ * 这里一次性算出所有帧，供播放器随机跳转（拖动进度条不用重算）。
+ *
+ * 一局最多几十步，每帧持有一个 GameState（81 个数字 + 9 个归属），
+ * 内存开销可以忽略；换来的是跳转 O(1)。
+ * ------------------------------------------------------------------ */
+
+/** 回放中的一帧 */
+export interface ReplayFrame {
+  /** 第几步（0 = 开局，1 = 走了一步之后） */
+  readonly index: number;
+  /** 该步之后的局面 */
+  readonly state: GameState;
+  /** 该步产生的事件（开局帧为空） */
+  readonly events: readonly GameEvent[];
+  /** 该步的动作（开局帧为 null） */
+  readonly action: Action | null;
+  /** 该步的摘要文本（开局帧为「开局」） */
+  readonly label: string;
+}
+
+/**
+ * 把动作序列展开成回放帧。
+ *
+ * @param actions 完整动作序列
+ * @returns 长度 = actions.length + 1 的帧数组，frames[0] 是开局
+ */
+export function replayFrames(actions: readonly Action[]): ReplayFrame[] {
+  const frames: ReplayFrame[] = [
+    {
+      index: 0,
+      state: createInitialState(),
+      events: [],
+      action: null,
+      label: '开局',
+    },
+  ];
+
+  let state = createInitialState();
+
+  actions.forEach((action, i) => {
+    const result = applyAction(state, action);
+    state = result.state;
+    frames.push({
+      index: i + 1,
+      state,
+      events: result.events,
+      action,
+      label: describeAction(action),
+    });
+  });
+
+  return frames;
+}
+
+/**
+ * 取回放的第 `step` 步局面。
+ *
+ * 越界时夹到合法范围，不抛异常 —— 播放器拖动进度条时不应崩溃。
+ */
+export function replayToStep(actions: readonly Action[], step: number): ReplayFrame {
+  const frames = replayFrames(actions);
+  const clamped = Math.max(0, Math.min(frames.length - 1, Math.floor(step) || 0));
+  return frames[clamped]!;
+}

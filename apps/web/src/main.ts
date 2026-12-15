@@ -4,6 +4,7 @@
 
 import './style.css';
 import { GameController } from './view.js';
+import { ReplayPlayer } from './replay.js';
 import { DIFFICULTIES } from '@jiugong/ai';
 import type { Player } from '@jiugong/rules-core';
 
@@ -113,6 +114,13 @@ undoBtn.className = 'jg-btn';
 undoBtn.textContent = '悔棋';
 undoBtn.setAttribute('data-testid', 'undo');
 
+const replayBtn = document.createElement('button');
+replayBtn.id = 'replay';
+replayBtn.type = 'button';
+replayBtn.className = 'jg-btn';
+replayBtn.textContent = '回放本局';
+replayBtn.setAttribute('data-testid', 'replay-open');
+
 const importInput = document.createElement('input');
 importInput.id = 'import-file';
 importInput.type = 'file';
@@ -130,6 +138,7 @@ controls.append(
   restartBtn,
   undoBtn,
   exportBtn,
+  replayBtn,
   importBtn,
   importInput,
 );
@@ -154,6 +163,11 @@ app.append(controls);
 const boardHost = document.createElement('div');
 boardHost.className = 'jg-host';
 app.append(boardHost);
+
+const replayHost = document.createElement('div');
+replayHost.className = 'jg-replay-host';
+replayHost.style.display = 'none';
+app.append(replayHost);
 
 const controller = new GameController(boardHost, {
   onStateChange: () => syncUndoButton(),
@@ -215,6 +229,38 @@ exportBtn.addEventListener('click', () => {
   URL.revokeObjectURL(url);
   showNotice(`已导出 ${controller.getActionCount()} 步`);
 });
+
+/** 当前回放器（null = 未打开） */
+let replayPlayer: ReplayPlayer | null = null;
+
+/** 打开回放：隐藏对局区，显示回放面板 */
+function openReplay(): void {
+  const actions = controller.getActions();
+  if (actions.length === 0) {
+    showNotice('本局还没有落子，无法回放', true);
+    return;
+  }
+
+  boardHost.style.display = 'none';
+  replayHost.style.display = '';
+  controls.style.display = 'none';
+
+  replayPlayer = new ReplayPlayer(replayHost, {
+    onClose: () => closeReplay(),
+  });
+  replayPlayer.load(actions);
+}
+
+/** 关闭回放：恢复对局区 */
+function closeReplay(): void {
+  replayPlayer?.destroy();
+  replayPlayer = null;
+  replayHost.style.display = 'none';
+  boardHost.style.display = '';
+  controls.style.display = '';
+}
+
+replayBtn.addEventListener('click', () => openReplay());
 
 /** 导入：选文件 → 内核复算校验 → 恢复局面 */
 importBtn.addEventListener('click', () => {
@@ -278,6 +324,8 @@ declare global {
       undo: (steps?: number) => number;
       canUndo: () => boolean;
       getOnlineClient: () => unknown;
+      getActions: () => unknown[];
+      openReplay: () => void;
     };
   }
 }
@@ -298,4 +346,6 @@ window.__jiugong = {
   undo: (steps?: number) => controller.undo(steps),
   canUndo: () => controller.canUndo(),
   getOnlineClient: () => controller.getOnlineClient(),
+  getActions: () => controller.getActions(),
+  openReplay: () => openReplay(),
 };

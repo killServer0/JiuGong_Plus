@@ -124,6 +124,45 @@ const MUTATIONS: readonly Mutation[] = [
     find: `  if (!Number.isFinite(steps) || steps <= 0) {`,
     replace: `  if (!Number.isFinite(steps)) { // MUTANT: 漏掉 <= 0 判断`,
   },
+  {
+    name: 'RM1 帧的 state 用终点而非该步状态（帧与动作错位）',
+    find: `    frames.push({
+      index: i + 1,
+      state,
+      events: result.events,`,
+    replace: `    frames.push({
+      index: i + 1,
+      state: replayToFinal(createInitialState(), actions), // MUTANT
+      events: result.events,`,
+  },
+  {
+    name: 'RM2 开局帧不是空局面（多塞了第一步）',
+    find: `      index: 0,
+      state: createInitialState(),
+      events: [],`,
+    replace: `      index: 0,
+      state: applyAction(createInitialState(), actions[0] ?? { type: 'drop', board: 1, cell: 1 }).state, // MUTANT
+      events: [],`,
+  },
+  {
+    name: 'RM3 replayToStep 不夹紧上界（越界直接取到 undefined）',
+    find: `  const clamped = Math.max(0, Math.min(frames.length - 1, Math.floor(step) || 0));
+  return frames[clamped]!;`,
+    replace: `  const clamped = Math.max(0, Math.floor(step) || 0); // MUTANT: 不夹上界
+  return frames[clamped]!;`,
+  },
+  {
+    name: 'RM4 replayToStep 不夹紧下界（负数下标）',
+    find: `  const clamped = Math.max(0, Math.min(frames.length - 1, Math.floor(step) || 0));`,
+    replace: `  const clamped = Math.min(frames.length - 1, Math.floor(step) || 0); // MUTANT: 不夹下界`,
+  },
+  {
+    name: 'RM5 帧不记录动作',
+    find: `      action,
+      label: describeAction(action),`,
+    replace: `      action: null, // MUTANT
+      label: describeAction(action),`,
+  },
 ];
 
 function resolveVitestEntry(): string {
@@ -142,7 +181,7 @@ function probeSaveSuite(): { passed: boolean; output: string } {
   try {
     const out = execFileSync(
       process.execPath,
-      [resolveVitestEntry(), 'run', 'tests/save.test.ts', 'tests/undo.test.ts', '--root', ROOT],
+      [resolveVitestEntry(), 'run', 'tests/save.test.ts', 'tests/undo.test.ts', 'tests/replay.test.ts', '--root', ROOT],
       { cwd: ROOT, encoding: 'utf8', stdio: 'pipe' },
     );
     return { passed: true, output: out };

@@ -495,6 +495,15 @@ export class GameController {
   }
 
   /**
+   * 本局动作历史的**副本**（供回放使用）。
+   *
+   * 返回副本而不是内部数组：调用方（回放器）不应篡改进行中的对局历史。
+   */
+  getActions(): Action[] {
+    return [...this.actionHistory];
+  }
+
+  /**
    * 悔棋：撤销末尾 `steps` 步。
    *
    * 用内核的 `undoActions` 重放剩余动作，而不是缓存历史状态 ——
