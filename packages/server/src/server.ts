@@ -22,7 +22,7 @@ import {
 } from '@jiugong/protocol';
 import type { Player } from '@jiugong/rules-core';
 import { createInitialState, replayToFinal } from '@jiugong/rules-core';
-import { SNAPSHOT_VERSION, type RoomSnapshot, type RoomStore } from './store.js';
+import { DEFAULT_MAX_ARCHIVED, SNAPSHOT_VERSION, type RoomSnapshot, type RoomStore } from './store.js';
 import {
   actionsSince,
   createRoom,
@@ -48,11 +48,18 @@ interface Client {
 }
 
 /** 服务器 */
+/** 观战者上限默认值 */
+export const DEFAULT_MAX_SPECTATORS = 10;
+
 export interface GameServerOptions {
   /** 房间存储。省略则不持久化（纯内存，等同于旧行为）。 */
   readonly store?: RoomStore | undefined;
   /** 是否启用持久化 */
   readonly persist?: boolean | undefined;
+  /** 单房间观战者上限，默认 10；传 0 表示不限 */
+  readonly maxSpectators?: number | undefined;
+  /** 归档保留场数，默认 50；传 0 表示不限 */
+  readonly maxArchived?: number | undefined;
 }
 
 export class GameServer {
@@ -61,12 +68,16 @@ export class GameServer {
   private readonly wss: WebSocketServer;
   private readonly httpServer: Server;
   private readonly store: RoomStore | null;
+  private readonly maxSpectators: number;
+  private readonly maxArchived: number;
 
   constructor(
     private readonly port = 5181,
     options: GameServerOptions = {},
   ) {
     this.store = options.persist === false ? null : (options.store ?? null);
+    this.maxSpectators = options.maxSpectators ?? DEFAULT_MAX_SPECTATORS;
+    this.maxArchived = options.maxArchived ?? DEFAULT_MAX_ARCHIVED;
     this.httpServer = createServer((req, res) => {
       if (req.url === '/health') {
         res.writeHead(200, { 'content-type': 'application/json' });
@@ -141,6 +152,12 @@ export class GameServer {
       }
     }
 
+    // 启动时也清一次：上次可能没清完（例如进程被强杀）
+    if (this.maxArchived > 0) {
+      const pruned = await this.store.pruneArchived(this.maxArchived);
+      if (pruned > 0) console.log(`[persist] 启动清理：删除 ${pruned} 场旧归档`);
+    }
+
     if (restored > 0 || dropped > 0) {
       console.log(`[persist] 恢复 ${restored} 个房间${dropped > 0 ? `，丢弃 ${dropped} 个损坏房间` : ''}`);
     }
@@ -160,11 +177,24 @@ export class GameServer {
       state: room.state,
       nextSeq: room.nextSeq,
       savedAt: new Date().toISOString(),
+      // 对局结束后进归档目录，不再参与启动恢复
+      finished: room.state.status !== 'playing',
     };
 
-    void this.store.save(snapshot).catch((e: unknown) => {
-      console.error('[persist] 保存失败:', e instanceof Error ? e.message : String(e));
-    });
+    void this.store
+      .save(snapshot)
+      .then(async () => {
+        // 对局刚结束 → 触发一次归档清理
+        if (snapshot.finished && this.maxArchived > 0) {
+          const removed = await this.store!.pruneArchived(this.maxArchived);
+          if (removed > 0) {
+            console.log(`[persist] 归档清理：删除 ${removed} 场旧对局（保留 ${this.maxArchived} 场）`);
+          }
+        }
+      })
+      .catch((e: unknown) => {
+        console.error('[persist] 保存失败:', e instanceof Error ? e.message : String(e));
+      });
   }
 
   /** 关闭 */
@@ -263,7 +293,22 @@ export class GameServer {
         // 观战者：不占座位，只接收广播
         let seat: Player | 0;
         if (msg.spectator) {
-          joinAsSpectator(room, msg.playerId, msg.name ?? '');
+          const r = joinAsSpectator(room, msg.playerId, msg.name ?? '', this.maxSpectators);
+          if (!r.ok) {
+            // 上限已满：明确告诉客户端原因，而不是让它干等
+            this.send(
+              {
+                socket,
+                playerId: msg.playerId,
+                roomId: msg.roomId,
+                lastSeq: -1,
+                spectator: true,
+              },
+              { type: 'error', message: r.reason },
+            );
+            socket.close();
+            return null;
+          }
           seat = SPECTATOR_SEAT;
         } else {
           seat = joinRoom(room, msg.playerId, msg.name ?? '');

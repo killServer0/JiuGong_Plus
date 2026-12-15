@@ -31,7 +31,18 @@ export interface RoomSnapshot {
   readonly nextSeq: number;
   /** 最后更新时间（ISO 8601） */
   readonly savedAt: string;
+  /**
+   * 对局是否已结束。
+   *
+   * 显式存这个字段而不是每次读 `state.status` 判断：
+   *   - 归档目录只放已结束的对局，判断频繁，不必反序列化 state
+   *   - 将来若扩展 status 取值，归档判定不会跟着漂
+   */
+  readonly finished: boolean;
 }
+
+/** 归档上限默认值：保留最近多少场已结束对局 */
+export const DEFAULT_MAX_ARCHIVED = 50;
 
 /** 当前快照格式版本 */
 export const SNAPSHOT_VERSION = 1;
@@ -42,6 +53,14 @@ export interface RoomStore {
   load(roomId: RoomId): Promise<RoomSnapshot | null>;
   loadAll(): Promise<RoomSnapshot[]>;
   remove(roomId: RoomId): Promise<void>;
+  /**
+   * 清理多余归档，只保留最近 `maxKeep` 场已结束对局。
+   *
+   * **进行中的房间永不被清理** —— 它们不是归档，删了玩家就丢局了。
+   *
+   * @returns 实际删除的数量
+   */
+  pruneArchived(maxKeep: number): Promise<number>;
 }
 
 /** 房间 id 转成安全文件名（防止路径穿越） */
@@ -60,19 +79,34 @@ function toFileName(roomId: RoomId): string {
   return `${safe}.json`;
 }
 
-/** 基于文件系统的存储 */
+/**
+ * 基于文件系统的存储。
+ *
+ * 目录结构：
+ * ```
+ * <dir>/
+ *   rooms/     进行中或最近动过的房间
+ *   archive/   已结束的对局（受 maxKeep 限制）
+ * ```
+ *
+ * 对局结束（state.status !== 'playing'）时写入 archive，
+ * 并从 rooms 里删掉 —— 归档是「历史」，不再参与恢复。
+ */
 export class FileRoomStore implements RoomStore {
-  private readonly dir: string;
+  private readonly roomsDir: string;
+  private readonly archiveDir: string;
   /** 串行化写入，避免同一房间并发写产生交错 */
   private readonly writeChains = new Map<RoomId, Promise<void>>();
 
   constructor(dir: string) {
-    this.dir = dir;
+    this.roomsDir = join(dir, 'rooms');
+    this.archiveDir = join(dir, 'archive');
   }
 
   /** 确保目录存在 */
   async init(): Promise<void> {
-    await mkdir(this.dir, { recursive: true });
+    await mkdir(this.roomsDir, { recursive: true });
+    await mkdir(this.archiveDir, { recursive: true });
   }
 
   async save(snapshot: RoomSnapshot): Promise<void> {
@@ -98,33 +132,60 @@ export class FileRoomStore implements RoomStore {
   private async doWrite(snapshot: RoomSnapshot): Promise<void> {
     await this.init();
 
-    const file = join(this.dir, toFileName(snapshot.roomId));
-    const tmp = `${file}.tmp`;
+    const name = toFileName(snapshot.roomId);
+    const targetDir = snapshot.finished ? this.archiveDir : this.roomsDir;
+    const otherDir = snapshot.finished ? this.roomsDir : this.archiveDir;
 
     // 原子写：先写临时文件，再 rename 覆盖
     // 直接写目标文件的话，进程在写到一半时崩溃会留下截断的 JSON
+    const file = join(targetDir, name);
+    const tmp = `${file}.tmp`;
     await writeFile(tmp, JSON.stringify(snapshot, null, 2), 'utf8');
     await rename(tmp, file);
+
+    // 对局刚结束：把 rooms 里的旧版本删掉，避免同一房间同时存在于两个目录
+    await unlink(join(otherDir, name)).catch(() => {
+      /* 不存在是正常的 */
+    });
   }
 
   async load(roomId: RoomId): Promise<RoomSnapshot | null> {
-    const file = join(this.dir, toFileName(roomId));
-    try {
-      const raw = await readFile(file, 'utf8');
-      const parsed: unknown = JSON.parse(raw);
-      if (!isSnapshot(parsed)) return null;
-      return parsed;
-    } catch {
-      return null;
+    const name = toFileName(roomId);
+
+    // 先找进行中的，再找归档
+    for (const dir of [this.roomsDir, this.archiveDir]) {
+      try {
+        const raw = await readFile(join(dir, name), 'utf8');
+        const parsed: unknown = JSON.parse(raw);
+        if (isSnapshot(parsed)) return parsed;
+      } catch {
+        continue;
+      }
     }
+    return null;
   }
 
+  /**
+   * 读取**进行中**的房间。
+   *
+   * 启动恢复用这个 —— 已结束的对局不需要恢复到内存里，
+   * 它们只是历史存档（要看得先导入）。
+   */
   async loadAll(): Promise<RoomSnapshot[]> {
     await this.init();
+    return this.readDir(this.roomsDir);
+  }
 
+  /** 读取全部归档 */
+  async loadArchived(): Promise<RoomSnapshot[]> {
+    await this.init();
+    return this.readDir(this.archiveDir);
+  }
+
+  private async readDir(dir: string): Promise<RoomSnapshot[]> {
     let names: string[];
     try {
-      names = await readdir(this.dir);
+      names = await readdir(dir);
     } catch {
       return [];
     }
@@ -133,7 +194,7 @@ export class FileRoomStore implements RoomStore {
     for (const name of names) {
       if (!name.endsWith('.json')) continue; // 跳过 .tmp
       try {
-        const raw = await readFile(join(this.dir, name), 'utf8');
+        const raw = await readFile(join(dir, name), 'utf8');
         const parsed: unknown = JSON.parse(raw);
         if (isSnapshot(parsed)) out.push(parsed);
       } catch {
@@ -145,12 +206,41 @@ export class FileRoomStore implements RoomStore {
   }
 
   async remove(roomId: RoomId): Promise<void> {
-    const file = join(this.dir, toFileName(roomId));
-    try {
-      await unlink(file);
-    } catch {
-      // 文件不存在视为成功
+    const name = toFileName(roomId);
+    await unlink(join(this.roomsDir, name)).catch(() => {});
+    await unlink(join(this.archiveDir, name)).catch(() => {});
+  }
+
+  /**
+   * 清理多余归档：按 `savedAt` 从旧到新删，只留最近 `maxKeep` 场。
+   *
+   * ⚠️ **只动 archive 目录**，进行中的房间一个不碰。
+   */
+  async pruneArchived(maxKeep: number): Promise<number> {
+    if (!Number.isFinite(maxKeep) || maxKeep < 0) return 0;
+
+    const archived = await this.loadArchived();
+
+    // 按时间升序（最旧的在前）
+    archived.sort((a, b) => {
+      const ta = Date.parse(a.savedAt) || 0;
+      const tb = Date.parse(b.savedAt) || 0;
+      return ta - tb;
+    });
+
+    const overflow = archived.length - Math.floor(maxKeep);
+    if (overflow <= 0) return 0;
+
+    let removed = 0;
+    for (const snap of archived.slice(0, overflow)) {
+      try {
+        await unlink(join(this.archiveDir, toFileName(snap.roomId)));
+        removed++;
+      } catch {
+        /* 已经被删了就算成功 */
+      }
     }
+    return removed;
   }
 }
 
@@ -173,6 +263,25 @@ export class MemoryRoomStore implements RoomStore {
 
   async remove(roomId: RoomId): Promise<void> {
     this.data.delete(roomId);
+  }
+
+  /** 与 FileRoomStore 语义一致：只清已结束的，进行中的永不动 */
+  async pruneArchived(maxKeep: number): Promise<number> {
+    if (!Number.isFinite(maxKeep) || maxKeep < 0) return 0;
+
+    const finished = [...this.data.values()]
+      .filter((s) => s.finished)
+      .sort((a, b) => (Date.parse(a.savedAt) || 0) - (Date.parse(b.savedAt) || 0));
+
+    const overflow = finished.length - Math.floor(maxKeep);
+    if (overflow <= 0) return 0;
+
+    let removed = 0;
+    for (const snap of finished.slice(0, overflow)) {
+      this.data.delete(snap.roomId);
+      removed++;
+    }
+    return removed;
   }
 }
 

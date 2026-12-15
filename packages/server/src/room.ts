@@ -78,8 +78,30 @@ export function seatOf(room: Room, playerId: PlayerId): Player | null {
  *   - 仍然接收全部广播，因此能看到完整对局
  *
  * 幂等：同一个 id 重复加入只保留一条。
+ *
+ * @param maxSpectators 观战者上限。传 0 表示**不限**。
  */
-export function joinAsSpectator(room: Room, playerId: PlayerId, name = ''): void {
+export type JoinSpectatorResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+
+export function joinAsSpectator(
+  room: Room,
+  playerId: PlayerId,
+  name = '',
+  maxSpectators = 0,
+): JoinSpectatorResult {
+  // 已经在观战名册里 —— 幂等，直接成功
+  if (room.spectators.has(playerId)) return { ok: true };
+
+  /*
+   * ⚠️ **先查名额，再让座**。
+   *
+   * 顺序反了会出现「两头空」：座位已经让出，却因为名额满被拒，
+   * 这个人既不是玩家也不是观战者，等于被踢出了房间。
+   */
+  if (maxSpectators > 0 && room.spectators.size >= maxSpectators) {
+    return { ok: false, reason: `观战人数已满（上限 ${maxSpectators} 人）` };
+  }
+
   /*
    * 若这个人已经占了座位，要先**让出座位**再当观战者。
    *
@@ -91,6 +113,7 @@ export function joinAsSpectator(room: Room, playerId: PlayerId, name = ''): void
   if (room.seat2?.playerId === playerId) room.seat2 = null;
 
   room.spectators.set(playerId, { playerId, name, online: true });
+  return { ok: true };
 }
 
 /** 观战者离开 */

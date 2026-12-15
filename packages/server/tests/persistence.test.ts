@@ -73,19 +73,45 @@ const THREE_MOVES: Action[] = [
   { type: 'drop', board: 2, cell: 1 },
 ];
 
+/**
+ * 构造快照的辅助函数。
+ *
+ * `finished` 必填字段在测试里几乎总是 false（进行中），
+ * 用工厂函数避免每处都写一遍。
+ */
+function makeSnapshot(
+  roomId: string,
+  overrides: Partial<{
+    seat1: { playerId: string; name: string; online: boolean } | null;
+    seat2: { playerId: string; name: string; online: boolean } | null;
+    actions: Action[];
+    state: ReturnType<typeof createInitialState>;
+    nextSeq: number;
+    finished: boolean;
+    savedAt: string;
+  }> = {},
+) {
+  return {
+    version: SNAPSHOT_VERSION,
+    roomId,
+    seat1: overrides.seat1 ?? null,
+    seat2: overrides.seat2 ?? null,
+    actions: overrides.actions ?? [],
+    state: overrides.state ?? createInitialState(),
+    nextSeq: overrides.nextSeq ?? 0,
+    savedAt: overrides.savedAt ?? new Date().toISOString(),
+    finished: overrides.finished ?? false,
+  };
+}
+
 describe('MemoryRoomStore 基础行为', () => {
   it('存取一致', async () => {
     const store = new MemoryRoomStore();
-    const snap = {
-      version: SNAPSHOT_VERSION,
-      roomId: 'r1',
+    const snap = makeSnapshot('r1', {
       seat1: { playerId: 'p1', name: '甲', online: false },
-      seat2: null,
       actions: THREE_MOVES,
-      state: createInitialState(),
       nextSeq: 3,
-      savedAt: new Date().toISOString(),
-    };
+    });
     await store.save(snap);
     const loaded = await store.load('r1');
     expect(loaded?.roomId).toBe('r1');
@@ -95,16 +121,7 @@ describe('MemoryRoomStore 基础行为', () => {
   it('存的是副本：改原对象不影响已存数据', async () => {
     const store = new MemoryRoomStore();
     const actions: Action[] = [{ type: 'drop', board: 1, cell: 1 }];
-    await store.save({
-      version: SNAPSHOT_VERSION,
-      roomId: 'r1',
-      seat1: null,
-      seat2: null,
-      actions,
-      state: createInitialState(),
-      nextSeq: 1,
-      savedAt: '',
-    });
+    await store.save(makeSnapshot('r1', { actions, nextSeq: 1 }));
 
     actions.push({ type: 'drop', board: 2, cell: 2 });
 
@@ -115,32 +132,14 @@ describe('MemoryRoomStore 基础行为', () => {
   it('loadAll 返回全部', async () => {
     const store = new MemoryRoomStore();
     for (const id of ['a', 'b', 'c']) {
-      await store.save({
-        version: SNAPSHOT_VERSION,
-        roomId: id,
-        seat1: null,
-        seat2: null,
-        actions: [],
-        state: createInitialState(),
-        nextSeq: 0,
-        savedAt: '',
-      });
+      await store.save(makeSnapshot(id));
     }
     expect((await store.loadAll()).length).toBe(3);
   });
 
   it('remove 后查不到', async () => {
     const store = new MemoryRoomStore();
-    await store.save({
-      version: SNAPSHOT_VERSION,
-      roomId: 'r1',
-      seat1: null,
-      seat2: null,
-      actions: [],
-      state: createInitialState(),
-      nextSeq: 0,
-      savedAt: '',
-    });
+    await store.save(makeSnapshot('r1'));
     await store.remove('r1');
     expect(await store.load('r1')).toBeNull();
   });
@@ -205,16 +204,13 @@ describe('FileRoomStore 原子写与坏文件容错', () => {
 
   it('写入后能读回', async () => {
     const store = new FileRoomStore(dir);
-    await store.save({
-      version: SNAPSHOT_VERSION,
-      roomId: 'room-a',
-      seat1: { playerId: 'p1', name: '甲', online: false },
-      seat2: null,
-      actions: THREE_MOVES,
-      state: createInitialState(),
-      nextSeq: 3,
-      savedAt: new Date().toISOString(),
-    });
+    await store.save(
+      makeSnapshot('room-a', {
+        seat1: { playerId: 'p1', name: '甲', online: false },
+        actions: THREE_MOVES,
+        nextSeq: 3,
+      }),
+    );
 
     const loaded = await store.load('room-a');
     expect(loaded?.roomId).toBe('room-a');
@@ -223,35 +219,17 @@ describe('FileRoomStore 原子写与坏文件容错', () => {
 
   it('不留下 .tmp 文件（原子写完成）', async () => {
     const store = new FileRoomStore(dir);
-    await store.save({
-      version: SNAPSHOT_VERSION,
-      roomId: 'room-b',
-      seat1: null,
-      seat2: null,
-      actions: [],
-      state: createInitialState(),
-      nextSeq: 0,
-      savedAt: '',
-    });
+    await store.save(makeSnapshot('room-b'));
 
-    const files = await readdir(dir);
+    const files = await readdir(join(dir, 'rooms'));
     expect(files.filter((f) => f.endsWith('.tmp')).length).toBe(0);
   });
 
   it('坏 JSON 文件被跳过，不影响其它房间', async () => {
     const store = new FileRoomStore(dir);
-    await store.save({
-      version: SNAPSHOT_VERSION,
-      roomId: 'good',
-      seat1: null,
-      seat2: null,
-      actions: [],
-      state: createInitialState(),
-      nextSeq: 0,
-      savedAt: '',
-    });
-    // 手工塞一个坏文件
-    await writeFile(join(dir, 'broken.json'), '{not json', 'utf8');
+    await store.save(makeSnapshot('good'));
+    // 手工塞一个坏文件到 rooms/ 里
+    await writeFile(join(dir, 'rooms', 'broken.json'), '{not json', 'utf8');
 
     const all = await store.loadAll();
     expect(all.length, '只应加载合法的那个').toBe(1);
@@ -260,19 +238,10 @@ describe('FileRoomStore 原子写与坏文件容错', () => {
 
   it('房间 id 含特殊字符也不会路径穿越', async () => {
     const store = new FileRoomStore(dir);
-    await store.save({
-      version: SNAPSHOT_VERSION,
-      roomId: '../../etc/passwd',
-      seat1: null,
-      seat2: null,
-      actions: [],
-      state: createInitialState(),
-      nextSeq: 0,
-      savedAt: '',
-    });
+    await store.save(makeSnapshot('../../etc/passwd'));
 
-    // 文件应该落在 dir 内部，且名字被清洗
-    const files = await readdir(dir);
+    // 文件应该落在 rooms/ 子目录内，且名字被清洗
+    const files = await readdir(join(dir, 'rooms'));
     expect(files.length).toBe(1);
     expect(files[0]).not.toContain('/');
     expect(files[0]).not.toContain('..');
@@ -287,20 +256,16 @@ describe('FileRoomStore 原子写与坏文件容错', () => {
     // 同时发多次写，最后一次应当胜出
     await Promise.all(
       Array.from({ length: 10 }, (_, i) =>
-        store.save({
-          version: SNAPSHOT_VERSION,
-          roomId: 'concurrent',
-          seat1: null,
-          seat2: null,
-          actions: Array.from({ length: i + 1 }, () => ({
-            type: 'drop' as const,
-            board: 1 as const,
-            cell: 1 as const,
-          })),
-          state: createInitialState(),
-          nextSeq: i + 1,
-          savedAt: '',
-        }),
+        store.save(
+          makeSnapshot('concurrent', {
+            actions: Array.from({ length: i + 1 }, () => ({
+              type: 'drop' as const,
+              board: 1 as const,
+              cell: 1 as const,
+            })),
+            nextSeq: i + 1,
+          }),
+        ),
       ),
     );
 
@@ -393,17 +358,14 @@ describe('GameServer 重启恢复', () => {
     const store = new MemoryRoomStore();
 
     // 直接塞一个含非法动作的快照
-    await store.save({
-      version: SNAPSHOT_VERSION,
-      roomId: 'broken-room',
-      seat1: { playerId: 'p1', name: '', online: false },
-      seat2: null,
-      // 首手落中心格 —— 违反 R3.3，重放会抛
-      actions: [{ type: 'drop', board: 5, cell: 5 }],
-      state: createInitialState(),
-      nextSeq: 1,
-      savedAt: '',
-    });
+    await store.save(
+      makeSnapshot('broken-room', {
+        seat1: { playerId: 'p1', name: '', online: false },
+        // 首手落中心格 —— 违反 R3.3，重放会抛
+        actions: [{ type: 'drop', board: 5, cell: 5 }],
+        nextSeq: 1,
+      }),
+    );
 
     const { server } = await startServer(store);
     expect(server.summary('broken-room'), '坏房间应被丢弃').toBeNull();
@@ -419,28 +381,22 @@ describe('GameServer 重启恢复', () => {
     // 一个正常的
     let state = createInitialState();
     for (const a of THREE_MOVES) state = applyAction(state, a).state;
-    await store.save({
-      version: SNAPSHOT_VERSION,
-      roomId: 'good-room',
-      seat1: { playerId: 'p1', name: '', online: false },
-      seat2: null,
-      actions: THREE_MOVES,
-      state,
-      nextSeq: 3,
-      savedAt: '',
-    });
+    await store.save(
+      makeSnapshot('good-room', {
+        seat1: { playerId: 'p1', name: '', online: false },
+        actions: THREE_MOVES,
+        state,
+        nextSeq: 3,
+      }),
+    );
 
     // 一个坏的
-    await store.save({
-      version: SNAPSHOT_VERSION,
-      roomId: 'bad-room',
-      seat1: null,
-      seat2: null,
-      actions: [{ type: 'drop', board: 5, cell: 5 }],
-      state: createInitialState(),
-      nextSeq: 1,
-      savedAt: '',
-    });
+    await store.save(
+      makeSnapshot('bad-room', {
+        actions: [{ type: 'drop', board: 5, cell: 5 }],
+        nextSeq: 1,
+      }),
+    );
 
     const { server } = await startServer(store);
     expect(server.summary('good-room')?.actionCount).toBe(3);

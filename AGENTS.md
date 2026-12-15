@@ -25,6 +25,9 @@
 | 持久化恢复必须用动作流重算，不信任磁盘 state | `packages/server/src/server.ts` 的 `restore()` |
 | 落盘必须原子写（.tmp + rename） | `packages/server/src/store.ts` 的 `doWrite` |
 | 观战者名册变化要广播给所有人（含本人） | `spectators` 消息 + `broadcastSpectators` |
+| 归档目录结构：`rooms/` 进行中，`archive/` 已结束 | 启动只恢复 `rooms/`，归档不参与恢复 |
+| 观战名额检查必须在让座**之前** | 顺序反了会「两头空」：座位没了、观战也没进去 |
+| 归档清理只动 `archive/`，进行中的永不清 | `pruneArchived` + `archive-limit.test.ts` |
 | 测试全绿不等于测试有效 | `packages/rules-core/tests/mutation.test.ts`（8 变异）+ `apps/web/tests/e2e/effectiveness.spec.ts`（4 注入） |
 | 两份实现必须独立 | `packages/rules-core/tests/python_oracle.py` 不 import 仓库里的 Python 版 |
 | 改了内核必须同步跨语言差分 | `pnpm test:diff`（TS vs Python 逐手比对） |
@@ -147,7 +150,7 @@ pnpm --filter @jiugong/ai test                # 34 例 AI 场景
 pnpm --filter @jiugong/ai test:mutation        # 8 变异（AI 测试有效性）
 
 pnpm --filter @jiugong/protocol test          # 19 例协议/复算校验 + 观战消息
-pnpm --filter @jiugong/server test            # 50 例房间逻辑 + 观战 + 持久化 + 端到端
+pnpm --filter @jiugong/server test            # 72 例房间逻辑 + 观战 + 持久化 + 归档 + 端到端
 
 pnpm --filter @jiugong/web typecheck          # Web 类型检查
 pnpm --filter @jiugong/web test:e2e           # 93 例浏览器验收（含联机、观战、重连、持久化、存档、悔棋、回放）
