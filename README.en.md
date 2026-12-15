@@ -100,6 +100,7 @@ JiuGong_Plus/
 | AI opponent | ⬜ To do (core is already decoupled for it) |
 | Online play | ✅ Authoritative server + event sourcing + client re-verification |
 | Game saves | ✅ Export/import JSON, kernel replay validates bad saves |
+| Undo | ✅ Kernel replay based, disabled in online mode |
 
 ## Run locally
 

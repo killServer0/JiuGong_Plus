@@ -204,3 +204,96 @@ export function parseSave(json: string): ImportResult {
   }
   return importSave(parsed);
 }
+
+/* ------------------------------------------------------------------ *
+ * 悔棋
+ *
+ * 实现方式：**从头重放去掉末尾若干步的动作**，而不是缓存历史状态。
+ *
+ * 为什么不用状态栈：
+ *   - 缓存状态占内存，且容易与规则实现漂移（旧状态可能是旧规则算出来的）
+ *   - 重放是 O(n)，一局最多几十步，开销可忽略
+ *   - 只有一条代码路径，不必维护「状态栈与动作栈同步」这种易错结构
+ *
+ * ⚠️ 悔棋不是「回退一步」那么简单：本作的决策方可能不是行棋方
+ *    （死宫重定向时由占领者指定）。所以不能按「步数除以 2」推，
+ *    必须由调用方决定撤几步，内核只负责「撤 N 步后是什么状态」。
+ * ------------------------------------------------------------------ */
+
+/** 悔棋结果 */
+export interface UndoResult {
+  /** 撤销后的状态 */
+  readonly state: GameState;
+  /** 撤销后剩余的动作 */
+  readonly actions: readonly Action[];
+  /** 实际撤销的步数（可能少于请求的步数） */
+  readonly undone: number;
+}
+
+/**
+ * 从动作序列中撤销末尾 `steps` 步，返回撤销后的状态。
+ *
+ * - `steps` 超过实际步数时，撤到开局
+ * - `steps <= 0` 时原样返回
+ *
+ * 纯函数：不修改传入的 `actions`。
+ */
+export function undoActions(
+  actions: readonly Action[],
+  steps: number,
+): UndoResult {
+  if (!Number.isFinite(steps) || steps <= 0) {
+    return {
+      state: replayToFinal(createInitialState(), actions),
+      actions,
+      undone: 0,
+    };
+  }
+
+  const keep = Math.max(0, actions.length - Math.floor(steps));
+  const remaining = actions.slice(0, keep);
+
+  return {
+    state: replayToFinal(createInitialState(), remaining),
+    actions: remaining,
+    undone: actions.length - keep,
+  };
+}
+
+/**
+ * 撤销到「决策方重新轮到 `player`」为止。
+ *
+ * 给界面的便利函数：决策方可能连续两次是同一人，
+ * 也可能决策权在对手手上，所以「撤一步」未必能回到某个人的回合。
+ *
+ * @returns 撤销结果；若撤到开局仍不满足，返回开局
+ */
+export function undoToDecisionBy(
+  actions: readonly Action[],
+  player: Player,
+): UndoResult {
+  // 从**当前完整状态**开始检查，再逐次往前退。
+  //
+  // 必须包含 keep === actions.length 这一格：当前局面本身可能已经
+  // 满足「由 player 决策」（例如死宫重定向后 chooser 就是该玩家）。
+  // 若从 length-1 开始，就会跳过这一格，多撤一步 —— 那是错的。
+  for (let keep = actions.length; keep >= 0; keep--) {
+    const remaining = actions.slice(0, keep);
+    const state = replayToFinal(createInitialState(), remaining);
+
+    if (state.status !== 'playing') continue;
+
+    // 决策方判定与 engine 保持一致：
+    //   有待指定 → 该宫的占领者；否则 → 行棋方
+    const decider = state.chooser !== 0 ? state.chooser : state.turn;
+    if (decider === player) {
+      return { state, actions: remaining, undone: actions.length - keep };
+    }
+  }
+
+  return {
+    state: createInitialState(),
+    actions: [],
+    undone: actions.length,
+  };
+}

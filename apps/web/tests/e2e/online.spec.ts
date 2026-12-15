@@ -190,4 +190,40 @@ test.describe('联机对战', () => {
 
     await ctx.close();
   });
+
+  test('重复设置相同选项不会重建连接（避免点击丢失）', async ({ browser }) => {
+    const ctx = await browser.newContext();
+    const page = await ctx.newPage();
+    const errors = watchConsole(page);
+
+    await page.goto('/');
+    await goOnline(page, url, 'room-idem', '幂等测试');
+
+    await expect
+      .poll(async () => (await page.getByTestId('online-status').textContent()) ?? '', { timeout: 10_000 })
+      .toContain('connected');
+
+    // 记录当前 client 的身份（用对象引用比较不方便，改用「连接是否仍可用」）
+    // 再次触发 change（值不变）—— 不应重建连接
+    await page.getByTestId('name-input').dispatchEvent('change');
+    await page.getByTestId('name-input').dispatchEvent('change');
+
+    // 仍然 connected，且能正常落子
+    await page.getByTestId('cell-1-1').click();
+    await expect
+      .poll(
+        async () =>
+          page.evaluate(() => {
+            const w = window as unknown as {
+              __jiugong: { getState: () => { cells: number[] } };
+            };
+            return w.__jiugong.getState().cells[0];
+          }),
+        { timeout: 10_000 },
+      )
+      .toBe(1);
+
+    expect(errors.join('\n')).toBe('');
+    await ctx.close();
+  });
 });

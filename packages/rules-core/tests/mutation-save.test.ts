@@ -92,6 +92,38 @@ const MUTATIONS: readonly Mutation[] = [
   }`,
     replace: `  // MUTANT: 对象类型检查被删除`,
   },
+  {
+    name: 'UM1 撤步时 keep 算错（少撤一步）',
+    find: `  const keep = Math.max(0, actions.length - Math.floor(steps));`,
+    replace: `  const keep = Math.max(0, actions.length - Math.floor(steps) - 1); // MUTANT`,
+  },
+  {
+    name: 'UM2 悔棋不重放，直接返回初始状态',
+    find: `  return {
+    state: replayToFinal(createInitialState(), remaining),
+    actions: remaining,
+    undone: actions.length - keep,
+  };`,
+    replace: `  // MUTANT: 不重放，直接给初始状态
+  return { state: createInitialState(), actions: remaining, undone: actions.length - keep };`,
+  },
+  {
+    name: 'UM3 撤销后未截断 actions（历史与状态不一致）',
+    find: `  const remaining = actions.slice(0, keep);`,
+    replace: `  const remaining = actions.slice(0); // MUTANT: 未截断`,
+  },
+  {
+    name: 'UM4 决策方判定忽略 chooser（按 turn 算）',
+    find: `    const decider = state.chooser !== 0 ? state.chooser : state.turn;
+    if (decider === player) {`,
+    replace: `    const decider = state.turn; // MUTANT: 忽略 chooser
+    if (decider === player) {`,
+  },
+  {
+    name: 'UM5 负数步数当成有效撤销',
+    find: `  if (!Number.isFinite(steps) || steps <= 0) {`,
+    replace: `  if (!Number.isFinite(steps)) { // MUTANT: 漏掉 <= 0 判断`,
+  },
 ];
 
 function resolveVitestEntry(): string {
@@ -110,7 +142,7 @@ function probeSaveSuite(): { passed: boolean; output: string } {
   try {
     const out = execFileSync(
       process.execPath,
-      [resolveVitestEntry(), 'run', 'tests/save.test.ts', '--root', ROOT],
+      [resolveVitestEntry(), 'run', 'tests/save.test.ts', 'tests/undo.test.ts', '--root', ROOT],
       { cwd: ROOT, encoding: 'utf8', stdio: 'pipe' },
     );
     return { passed: true, output: out };

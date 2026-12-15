@@ -432,3 +432,9 @@ button.jg-btn:focus-visible {
   border-color: #c0392b;
   color: #c0392b;
 }
+
+/* ---------- 禁用态按钮 ---------- */
+.jg-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

@@ -18,7 +18,9 @@ import {
   isOver,
   parseSave,
   playableBoards,
+  replay as replayActions,
   stringifySave,
+  undoActions,
 } from '@jiugong/rules-core';
 import type {
   Action,
@@ -313,6 +315,19 @@ export class GameView {
     }
   }
 
+  /**
+   * 用完整事件流**重建**走子记录。
+   *
+   * 悔棋 / 导入存档后，之前的增量记录已经无效 —— 必须清掉重来，
+   * 否则会出现「棋盘空了但记录还在」这类不一致。
+   *
+   * 事件流由内核重放动作历史得到，与局面严格对应。
+   */
+  rebuildLog(events: readonly GameEvent[]): void {
+    this.logEl.replaceChildren();
+    this.renderLog(events);
+  }
+
   private renderLog(events: readonly GameEvent[]): void {
     if (events.length === 0) {
       // 空态：还没有任何记录时显示提示，而不是一个空框。
@@ -407,6 +422,8 @@ export interface GameOptions {
   readonly roomId?: string | undefined;
   /** 联机玩家标识 */
   readonly playerId?: string | undefined;
+  /** 状态变化回调（用于同步外部 UI，如悔棋按钮的可用状态） */
+  readonly onStateChange?: (() => void) | undefined;
 }
 
 export class GameController {
@@ -438,6 +455,7 @@ export class GameController {
       serverUrl: options?.serverUrl,
       roomId: options?.roomId,
       playerId: options?.playerId,
+      onStateChange: options?.onStateChange,
     };
     this.view = new GameView(root, {
       onCellClick: (board, cell) => this.handleCellClick(board, cell),
@@ -461,7 +479,9 @@ export class GameController {
     this.state = createInitialState();
     this.actionHistory = [];
     this.startedAt = new Date().toISOString();
+    this.view.rebuildLog([]);
     this.view.render(this.state, []);
+    this.options.onStateChange?.();
     if (this.options.mode === 'online') {
       this.connectOnline();
     } else {
@@ -472,6 +492,45 @@ export class GameController {
   /** 本局已走的动作数（供测试与 UI 读取） */
   getActionCount(): number {
     return this.actionHistory.length;
+  }
+
+  /**
+   * 悔棋：撤销末尾 `steps` 步。
+   *
+   * 用内核的 `undoActions` 重放剩余动作，而不是缓存历史状态 ——
+   * 这样撤销后的局面与「从一开始就少走这几步」完全一致，不会漂移。
+   *
+   * 联机模式下不允许悔棋（服务器权威，单方面撤销会导致两端不一致）。
+   *
+   * @returns 实际撤销的步数；不可悔棋时返回 0
+   */
+  undo(steps = 1): number {
+    if (this.options.mode === 'online') return 0;
+    if (this.actionHistory.length === 0) return 0;
+
+    this.cancelAi();
+
+    const result = undoActions(this.actionHistory, steps);
+    if (result.undone === 0) return 0;
+
+    this.actionHistory = [...result.actions];
+    this.state = result.state;
+    this.view.render(this.state, []);
+    // 悔棋后旧记录已失效：用重放得到的完整事件流重建
+    this.view.rebuildLog(this.fullEvents());
+    this.options.onStateChange?.();
+    return result.undone;
+  }
+
+  /** 用动作历史重放，得到完整事件流（供重建日志） */
+  private fullEvents(): GameEvent[] {
+    const record = replayActions(createInitialState(), this.actionHistory);
+    return record.events as GameEvent[];
+  }
+
+  /** 是否可以悔棋（供 UI 决定按钮状态） */
+  canUndo(): boolean {
+    return this.options.mode !== 'online' && this.actionHistory.length > 0;
   }
 
   /**
@@ -517,6 +576,9 @@ export class GameController {
     this.startedAt = result.save.meta.startedAt ?? new Date().toISOString();
     this.state = result.record.final;
     this.view.render(this.state, []);
+    // 导入后旧记录已失效：用重放得到的完整事件流重建
+    this.view.rebuildLog(this.fullEvents());
+    this.options.onStateChange?.();
     return null;
   }
 
@@ -565,10 +627,34 @@ export class GameController {
     this.online.connect();
   }
 
-  /** 切换对局模式（会重开一局） */
+  /**
+   * 切换对局选项。
+   *
+   * ⚠️ **只在真正变化时才重开**。
+   *
+   * 原来的实现无条件 reset()，而联机模式下 reset 会重建 WebSocket。
+   * 界面上一连串控件变化（如 fill 各输入框 + selectOption）会触发多次
+   * change，于是连接被反复重建 —— 最后一次重建时 socket 还在 CONNECTING，
+   * 玩家的点击进了待发队列却迟迟发不出去。
+   *
+   * 这里比较关键字段，完全没变就什么也不做。
+   */
   setOptions(next: Partial<GameOptions>): void {
+    const prev = this.options;
+    const merged: GameOptions = { ...prev, ...next };
+
+    const unchanged =
+      prev.mode === merged.mode &&
+      prev.aiPlayer === merged.aiPlayer &&
+      prev.difficulty === merged.difficulty &&
+      prev.serverUrl === merged.serverUrl &&
+      prev.roomId === merged.roomId &&
+      prev.playerId === merged.playerId;
+
+    if (unchanged) return;
+
     this.cancelAi();
-    this.options = { ...this.options, ...next };
+    this.options = merged;
     this.reset();
   }
 
@@ -603,6 +689,7 @@ export class GameController {
       // 非法动作在 catch 里被丢弃，历史因此始终可重放。
       this.actionHistory.push(action);
       this.view.render(this.state, result.events);
+      this.options.onStateChange?.();
     } catch {
       // 非法动作：静默忽略（UI 已通过 disabled / 高亮表达可落点范围）
       return;

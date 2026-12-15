@@ -106,6 +106,13 @@ importBtn.className = 'jg-btn';
 importBtn.textContent = '导入对局';
 importBtn.setAttribute('data-testid', 'import-game');
 
+const undoBtn = document.createElement('button');
+undoBtn.id = 'undo';
+undoBtn.type = 'button';
+undoBtn.className = 'jg-btn';
+undoBtn.textContent = '悔棋';
+undoBtn.setAttribute('data-testid', 'undo');
+
 const importInput = document.createElement('input');
 importInput.id = 'import-file';
 importInput.type = 'file';
@@ -121,6 +128,7 @@ controls.append(
   roomInput,
   nameInput,
   restartBtn,
+  undoBtn,
   exportBtn,
   importBtn,
   importInput,
@@ -147,7 +155,12 @@ const boardHost = document.createElement('div');
 boardHost.className = 'jg-host';
 app.append(boardHost);
 
-const controller = new GameController(boardHost);
+const controller = new GameController(boardHost, {
+  onStateChange: () => syncUndoButton(),
+});
+
+// 初始同步一次按钮状态（此时 controller 已就绪）
+syncUndoButton();
 
 /** 读控件值 */
 function readOptions() {
@@ -171,6 +184,20 @@ for (const el of [modeSelect, aiSideSelect, difficultySelect, serverInput, roomI
 
 restartBtn.addEventListener('click', () => {
   controller.reset();
+});
+
+/** 悔棋：撤一步 */
+undoBtn.addEventListener('click', () => {
+  const undone = controller.undo(1);
+  if (undone > 0) {
+    showNotice(`已悔棋 ${undone} 步`);
+  } else {
+    showNotice(
+      controller.getState().status === 'playing' ? '没有可悔的棋' : '本局已结束',
+      true,
+    );
+  }
+  syncUndoButton();
 });
 
 /** 导出：下载为 .json 文件 */
@@ -210,6 +237,11 @@ importInput.addEventListener('change', () => {
     });
 });
 
+/** 根据「有没有可悔的棋」更新按钮状态 */
+function syncUndoButton(): void {
+  undoBtn.disabled = !controller.canUndo();
+}
+
 /** 短暂提示条 —— 避免用 alert 打断测试与体验 */
 let noticeTimer: number | null = null;
 function showNotice(text: string, isError = false): void {
@@ -243,6 +275,9 @@ declare global {
       exportGame: () => string;
       importGame: (json: string) => string | null;
       getActionCount: () => number;
+      undo: (steps?: number) => number;
+      canUndo: () => boolean;
+      getOnlineClient: () => unknown;
     };
   }
 }
@@ -260,4 +295,7 @@ window.__jiugong = {
   exportGame: () => controller.exportGame(),
   importGame: (json) => controller.importGame(json),
   getActionCount: () => controller.getActionCount(),
+  undo: (steps?: number) => controller.undo(steps),
+  canUndo: () => controller.canUndo(),
+  getOnlineClient: () => controller.getOnlineClient(),
 };
