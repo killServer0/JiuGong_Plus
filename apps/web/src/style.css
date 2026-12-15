@@ -570,11 +570,11 @@ button.jg-btn:focus-visible {
 
 /* ---------- 归档浏览 ---------- */
 .jg-archive {
-  width: min(92vw, 620px);
+  width: min(94vw, 720px);
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .jg-archive-head {
@@ -588,8 +588,30 @@ button.jg-btn:focus-visible {
   margin-right: auto;
 }
 
+/* 筛选栏 */
+.jg-archive-filter {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.jg-archive-filter .jg-input {
+  padding: 7px 10px;
+  border: 1px solid var(--jg-line);
+  border-radius: 8px;
+  background: var(--jg-surface);
+  color: var(--jg-ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+.jg-archive-filter input.jg-input {
+  flex: 1;
+  min-width: 140px;
+}
+
 .jg-archive-msg {
-  padding: 14px;
+  padding: 22px 14px;
   border-radius: 8px;
   border: 1px dashed var(--jg-line);
   background: var(--jg-surface);
@@ -607,13 +629,22 @@ button.jg-btn:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 62vh;
+  max-height: 58vh;
+  min-height: 120px;
   overflow-y: auto;
 }
 
+/* 一行 = 打开按钮 + 删除按钮 */
 .jg-archive-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.jg-archive-open {
+  flex: 1;
   display: grid;
-  grid-template-columns: 130px 1fr auto;
+  grid-template-columns: 128px 1fr auto;
   align-items: center;
   gap: 10px;
   padding: 9px 12px;
@@ -624,9 +655,10 @@ button.jg-btn:focus-visible {
   text-align: left;
   cursor: pointer;
   color: var(--jg-ink);
+  font: inherit;
 }
 
-.jg-archive-row:hover {
+.jg-archive-open:hover {
   border-color: var(--jg-select);
   background: color-mix(in srgb, var(--jg-select) 6%, var(--jg-surface));
 }
@@ -646,5 +678,35 @@ button.jg-btn:focus-visible {
 .jg-archive-meta {
   color: var(--jg-muted);
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.jg-archive-del {
+  padding: 0 12px;
+  border: 1px solid var(--jg-line);
+  border-radius: 8px;
+  background: var(--jg-surface);
+  color: var(--jg-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.jg-archive-del:hover {
+  border-color: #c0392b;
+  color: #c0392b;
+  background: color-mix(in srgb, #c0392b 6%, var(--jg-surface));
+}
+
+/* 分页条 */
+.jg-archive-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.jg-archive-page-label {
+  font-size: 12px;
+  color: var(--jg-muted);
   font-variant-numeric: tabular-nums;
 }

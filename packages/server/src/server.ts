@@ -23,6 +23,7 @@ import {
 import type { Player } from '@jiugong/rules-core';
 import { RECORD_FORMAT_VERSION, RULES_VERSION } from '@jiugong/rules-core';
 import { createInitialState, replayToFinal } from '@jiugong/rules-core';
+import { parseFilter, parseSort, queryArchives } from './query.js';
 import {
   DEFAULT_MAX_ARCHIVED,
   SNAPSHOT_VERSION,
@@ -113,6 +114,18 @@ export class GameServer {
       res.end(payload);
     };
 
+    // CORS 预检：浏览器发 DELETE 前会先问
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, {
+        'access-control-allow-origin': '*',
+        'access-control-allow-methods': 'GET, DELETE, OPTIONS',
+        'access-control-allow-headers': 'content-type, accept',
+        'access-control-max-age': '86400',
+      });
+      res.end();
+      return;
+    }
+
     try {
       // 健康检查
       if (url.pathname === '/health') {
@@ -127,31 +140,43 @@ export class GameServer {
         return;
       }
 
-      // 归档列表
-      if (url.pathname === '/archive') {
+      // 归档列表（支持筛选、排序、分页）
+      if (url.pathname === '/archive' && req.method === 'GET') {
         if (!this.store) {
-          json(200, { ok: true, persistent: false, archives: [] });
+          json(200, {
+            ok: true,
+            persistent: false,
+            total: 0,
+            archives: [],
+            hasMore: false,
+          });
           return;
         }
 
-        const all = await this.store.loadArchived();
-        const summaries = all.map(summarize);
+        const all = (await this.store.loadArchived()).map(summarize);
 
-        // 按时间倒序（最新的在前）
-        summaries.sort((a, b) => (Date.parse(b.playedAt) || 0) - (Date.parse(a.playedAt) || 0));
+        const filter = parseFilter(url.searchParams);
+        const sort = parseSort(url.searchParams);
 
-        // 支持 limit 参数，默认 50，上限 200 —— 防止一次拉爆
+        // limit 默认 50、封顶 200 —— 防止一次拉爆
         const rawLimit = url.searchParams.get('limit');
         const limit = Math.max(
           0,
           Math.min(200, rawLimit === null ? DEFAULT_MAX_ARCHIVED : Number(rawLimit) || 0),
         );
 
+        const page = queryArchives(all, filter, sort, {
+          offset: Number(url.searchParams.get('offset') ?? '0') || 0,
+          limit,
+        });
+
         json(200, {
           ok: true,
           persistent: true,
-          total: summaries.length,
-          archives: summaries.slice(0, limit),
+          total: page.total,
+          offset: page.offset,
+          hasMore: page.hasMore,
+          archives: page.items,
         });
         return;
       }
@@ -166,6 +191,32 @@ export class GameServer {
         const roomId = decodeURIComponent(url.pathname.slice('/archive/'.length));
         if (!roomId) {
           json(400, { ok: false, reason: '缺少 roomId' });
+          return;
+        }
+
+        // 删除归档
+        if (req.method === 'DELETE') {
+          const snap = await this.store.load(roomId);
+          if (!snap) {
+            json(404, { ok: false, reason: '找不到这场对局' });
+            return;
+          }
+          // ⚠️ 只允许删已结束的归档 —— 删掉进行中的对局等于把玩家踢出局
+          if (!snap.finished) {
+            json(409, { ok: false, reason: '进行中的对局不能删除' });
+            return;
+          }
+          await this.store.remove(roomId);
+
+          // 同步从内存里移除（如果是刚结束还没清掉的）
+          this.rooms.delete(roomId);
+
+          json(200, { ok: true, deleted: roomId });
+          return;
+        }
+
+        if (req.method !== 'GET') {
+          json(405, { ok: false, reason: '不支持的方法' });
           return;
         }
 
