@@ -373,3 +373,68 @@ button.jg-btn:focus-visible {
 .jg-ai-thinking .jg-cell {
   cursor: progress;
 }
+/* ---------- 联机状态 ---------- */
+.jg-online {
+  width: 100%;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--jg-select);
+  background: color-mix(in srgb, var(--jg-select) 12%, var(--jg-surface));
+  color: var(--jg-select);
+  font-size: 13px;
+  text-align: center;
+}
+
+/* ---------- 文本输入 ---------- */
+.jg-input {
+  appearance: none;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--jg-line);
+  background: var(--jg-surface);
+  color: var(--jg-ink);
+  font: inherit;
+  font-size: 14px;
+  width: 130px;
+}
+
+.jg-input:focus-visible {
+  outline: 3px solid var(--jg-select);
+  outline-offset: 2px;
+}﻿
+/* ---------- 操作提示条 ---------- */
+.jg-notice {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%) translateY(8px);
+  padding: 10px 18px;
+  border-radius: 10px;
+  border: 1px solid var(--jg-line);
+  background: var(--jg-surface);
+  color: var(--jg-ink);
+  font-size: 14px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 12%);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease;
+  z-index: 20;
+}
+
+.jg-notice--visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.jg-notice[data-error='true'] {
+  border-color: #c0392b;
+  color: #c0392b;
+}
+
+/* ---------- 禁用态按钮 ---------- */
+.jg-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

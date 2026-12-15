@@ -9,7 +9,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     globals: true,
-    include: ['tests/mutation.test.ts'],
+    include: ['tests/mutation.test.ts', 'tests/mutation-save.test.ts'],
     // 变异测试会串行读写 source 文件，必须关掉并发
     fileParallelism: false,
     testTimeout: 60_000,

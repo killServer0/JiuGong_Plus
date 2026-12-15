@@ -8,6 +8,14 @@
 import type { Action, ActionResult, BoardIndex, CellIndex, GameEvent, GameState, Player } from './types.js';
 import { applyAction, createInitialState } from './engine.js';
 
+/**
+ * 规则版本号。
+ *
+ * 规则一旦改动（新增/修改 R 条目），必须提升此版本，
+ * 以便识别「用旧规则打出的存档」。规则书见 `docs/RULES.md`。
+ */
+export const RULES_VERSION = '1.0';
+
 /** 动作记录：带序号，用于重放时对齐 */
 export interface RecordedAction {
   readonly seq: number;
@@ -66,4 +74,226 @@ export function designateAction(player: Player, board: BoardIndex): Action {
 /** 默认初始状态（供重放使用） */
 export function defaultInitialState(): GameState {
   return createInitialState();
+}
+
+/* ------------------------------------------------------------------ *
+ * 存档格式（可导出 / 导入的纯 JSON）
+ *
+ * 设计要点：
+ *   - **只存动作，不存中间状态** —— 状态可由内核确定性复算，
+ *     存全量状态既占空间又可能与实现版本漂移。
+ *   - 带 `version` 与 `rulesVersion`，便于将来规则变更时识别旧存档。
+ *   - 带 `meta`（可选），用于保存对局双方、时间等展示信息。
+ * ------------------------------------------------------------------ */
+
+/** 当前存档格式版本 */
+export const RECORD_FORMAT_VERSION = 1;
+
+/** 存档元信息（可选，仅供展示） */
+export interface RecordMeta {
+  /** 对局 A 方名称 */
+  readonly playerA?: string;
+  /** 对局 B 方名称 */
+  readonly playerB?: string;
+  /** 开始时间（ISO 8601） */
+  readonly startedAt?: string;
+  /** 备注 */
+  readonly note?: string;
+}
+
+/** 可导出的对局存档 —— 纯 JSON，无类实例 */
+export interface GameSave {
+  /** 存档格式版本 */
+  readonly version: number;
+  /** 生成此存档时的规则版本 */
+  readonly rulesVersion: string;
+  /** 元信息 */
+  readonly meta: RecordMeta;
+  /** 动作序列（不含 seq，按数组顺序重放） */
+  readonly actions: readonly Action[];
+}
+
+/**
+ * 把一局对局导出为存档。
+ *
+ * @param actions 实际发生的动作序列
+ * @param meta    可选元信息
+ */
+export function exportSave(
+  actions: readonly Action[],
+  meta: RecordMeta = {},
+): GameSave {
+  return {
+    version: RECORD_FORMAT_VERSION,
+    rulesVersion: RULES_VERSION,
+    meta,
+    actions: [...actions],
+  };
+}
+
+/** 导入结果 */
+export type ImportResult =
+  | { readonly ok: true; readonly save: GameSave; readonly record: GameRecord }
+  | { readonly ok: false; readonly reason: string };
+
+/**
+ * 从存档复算对局。
+ *
+ * 这是**存档有效性的唯一判据**：能被内核完整重放、且不抛异常，
+ * 才算合法存档。仅仅 JSON 结构正确是不够的 —— 动作可能非法。
+ */
+export function importSave(raw: unknown): ImportResult {
+  if (typeof raw !== 'object' || raw === null) {
+    return { ok: false, reason: '存档不是对象' };
+  }
+
+  const candidate = raw as Partial<GameSave>;
+
+  if (typeof candidate.version !== 'number') {
+    return { ok: false, reason: '缺少 version 字段' };
+  }
+  if (candidate.version > RECORD_FORMAT_VERSION) {
+    return {
+      ok: false,
+      reason: `存档版本 ${candidate.version} 高于本程序支持的 ${RECORD_FORMAT_VERSION}`,
+    };
+  }
+  if (!Array.isArray(candidate.actions)) {
+    return { ok: false, reason: '缺少 actions 数组' };
+  }
+
+  const actions = candidate.actions as Action[];
+
+  let record: GameRecord;
+  try {
+    record = replay(createInitialState(), actions);
+  } catch (e) {
+    return {
+      ok: false,
+      reason: `存档中的动作无法重放：${e instanceof Error ? e.message : String(e)}`,
+    };
+  }
+
+  return {
+    ok: true,
+    save: {
+      version: candidate.version,
+      rulesVersion: candidate.rulesVersion ?? 'unknown',
+      meta: candidate.meta ?? {},
+      actions,
+    },
+    record,
+  };
+}
+
+/** 把存档序列化为 JSON 字符串（缩进 2，便于人工查看与 diff） */
+export function stringifySave(save: GameSave): string {
+  return JSON.stringify(save, null, 2);
+}
+
+/** 从 JSON 字符串解析存档 */
+export function parseSave(json: string): ImportResult {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch (e) {
+    return {
+      ok: false,
+      reason: `JSON 解析失败：${e instanceof Error ? e.message : String(e)}`,
+    };
+  }
+  return importSave(parsed);
+}
+
+/* ------------------------------------------------------------------ *
+ * 悔棋
+ *
+ * 实现方式：**从头重放去掉末尾若干步的动作**，而不是缓存历史状态。
+ *
+ * 为什么不用状态栈：
+ *   - 缓存状态占内存，且容易与规则实现漂移（旧状态可能是旧规则算出来的）
+ *   - 重放是 O(n)，一局最多几十步，开销可忽略
+ *   - 只有一条代码路径，不必维护「状态栈与动作栈同步」这种易错结构
+ *
+ * ⚠️ 悔棋不是「回退一步」那么简单：本作的决策方可能不是行棋方
+ *    （死宫重定向时由占领者指定）。所以不能按「步数除以 2」推，
+ *    必须由调用方决定撤几步，内核只负责「撤 N 步后是什么状态」。
+ * ------------------------------------------------------------------ */
+
+/** 悔棋结果 */
+export interface UndoResult {
+  /** 撤销后的状态 */
+  readonly state: GameState;
+  /** 撤销后剩余的动作 */
+  readonly actions: readonly Action[];
+  /** 实际撤销的步数（可能少于请求的步数） */
+  readonly undone: number;
+}
+
+/**
+ * 从动作序列中撤销末尾 `steps` 步，返回撤销后的状态。
+ *
+ * - `steps` 超过实际步数时，撤到开局
+ * - `steps <= 0` 时原样返回
+ *
+ * 纯函数：不修改传入的 `actions`。
+ */
+export function undoActions(
+  actions: readonly Action[],
+  steps: number,
+): UndoResult {
+  if (!Number.isFinite(steps) || steps <= 0) {
+    return {
+      state: replayToFinal(createInitialState(), actions),
+      actions,
+      undone: 0,
+    };
+  }
+
+  const keep = Math.max(0, actions.length - Math.floor(steps));
+  const remaining = actions.slice(0, keep);
+
+  return {
+    state: replayToFinal(createInitialState(), remaining),
+    actions: remaining,
+    undone: actions.length - keep,
+  };
+}
+
+/**
+ * 撤销到「决策方重新轮到 `player`」为止。
+ *
+ * 给界面的便利函数：决策方可能连续两次是同一人，
+ * 也可能决策权在对手手上，所以「撤一步」未必能回到某个人的回合。
+ *
+ * @returns 撤销结果；若撤到开局仍不满足，返回开局
+ */
+export function undoToDecisionBy(
+  actions: readonly Action[],
+  player: Player,
+): UndoResult {
+  // 从**当前完整状态**开始检查，再逐次往前退。
+  //
+  // 必须包含 keep === actions.length 这一格：当前局面本身可能已经
+  // 满足「由 player 决策」（例如死宫重定向后 chooser 就是该玩家）。
+  // 若从 length-1 开始，就会跳过这一格，多撤一步 —— 那是错的。
+  for (let keep = actions.length; keep >= 0; keep--) {
+    const remaining = actions.slice(0, keep);
+    const state = replayToFinal(createInitialState(), remaining);
+
+    if (state.status !== 'playing') continue;
+
+    // 决策方判定与 engine 保持一致：
+    //   有待指定 → 该宫的占领者；否则 → 行棋方
+    const decider = state.chooser !== 0 ? state.chooser : state.turn;
+    if (decider === player) {
+      return { state, actions: remaining, undone: actions.length - keep };
+    }
+  }
+
+  return {
+    state: createInitialState(),
+    actions: [],
+    undone: actions.length,
+  };
 }

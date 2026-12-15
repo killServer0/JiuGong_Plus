@@ -1,0 +1,271 @@
+/**
+ * 九宫 Plus · 联机消息协议
+ *
+ * 设计原则：**事件溯源 + 确定性重放**
+ *
+ * 服务器权威执行内核，产生一串**动作**（action）；客户端拿到动作流后
+ * 用**同一份** rules-core 独立复算，得到的状态必须与服务器一致。
+ * 一致即说明两端实现没问题；不一致即说明有 bug 或有人作弊。
+ *
+ * 消息类型：
+ *   客户端 → 服务器
+ *     join      加入对局
+ *     action    提交一个动作（落子 / 指定）
+ *     resync    请求全量重放（断线重连）
+ *     leave     离开
+ *
+ *   服务器 → 客户端
+ *     welcome   加入成功，附带房间信息与当前快照
+ *     state     状态更新（动作流 + 快照）
+ *     rejected  动作被拒（非法 / 轮次不对）
+ *     error     错误
+ *     opponent  对手状态变化（在线/离线/行动）
+ */
+
+import type { Action, GameState, Player } from '@jiugong/rules-core';
+
+/** 协议版本 —— 不匹配时拒绝连接 */
+export const PROTOCOL_VERSION = 1;
+
+/** 玩家标识 */
+export type PlayerId = string;
+
+/** 房间标识 */
+export type RoomId = string;
+
+/* ------------------------------------------------------------------ *
+ * 客户端 → 服务器
+ * ------------------------------------------------------------------ */
+
+export type ClientMessage =
+  | { readonly type: 'join'; readonly roomId: RoomId; readonly playerId: PlayerId; readonly name?: string }
+  | { readonly type: 'action'; readonly roomId: RoomId; readonly seq: number; readonly action: Action }
+  | { readonly type: 'resync'; readonly roomId: RoomId; readonly sinceSeq: number }
+  | { readonly type: 'leave'; readonly roomId: RoomId };
+
+/* ------------------------------------------------------------------ *
+ * 服务器 → 客户端
+ * ------------------------------------------------------------------ */
+
+/** 房间信息 */
+export interface RoomInfo {
+  readonly roomId: RoomId;
+  /** 座位 1 的玩家 */
+  readonly seat1: PlayerId | null;
+  /** 座位 2 的玩家 */
+  readonly seat2: PlayerId | null;
+  /** 你是哪个座位 */
+  readonly yourSeat: Player;
+}
+
+export type ServerMessage =
+  | {
+      readonly type: 'welcome';
+      readonly protocolVersion: number;
+      readonly room: RoomInfo;
+      /** 完整动作流（从开局到现在） */
+      readonly actions: readonly RecordedAction[];
+      /** 当前权威状态快照 */
+      readonly snapshot: GameState;
+    }
+  | {
+      readonly type: 'state';
+      readonly roomId: RoomId;
+      /** 本次新增的动作 */
+      readonly actions: readonly RecordedAction[];
+      /** 最新权威快照 */
+      readonly snapshot: GameState;
+    }
+  | {
+      readonly type: 'rejected';
+      readonly seq: number;
+      readonly reason: string;
+      /** 拒绝时的权威快照，客户端应回退到这里 */
+      readonly snapshot: GameState;
+    }
+  | { readonly type: 'error'; readonly message: string }
+  | {
+      readonly type: 'opponent';
+      readonly playerId: PlayerId;
+      readonly online: boolean;
+    };
+
+/** 带序号的动作（重放时按 seq 顺序应用） */
+export interface RecordedAction {
+  readonly seq: number;
+  readonly action: Action;
+  /** 谁走的（用于校验） */
+  readonly by: Player;
+}
+
+/* ------------------------------------------------------------------ *
+ * 编解码
+ *
+ * 用 JSON —— 简单、可读、跨语言无歧义。
+ * 内网对战的消息量很小（每局几十条），JSON 的开销可以忽略。
+ * 若将来要做公网低延迟，可换成二进制，但那是另一回事。
+ * ------------------------------------------------------------------ */
+
+/** 序列化 */
+export function encode(message: ClientMessage | ServerMessage): string {
+  return JSON.stringify(message);
+}
+
+/** 反序列化客户端消息；非法则抛错 */
+export function decodeClient(raw: string): ClientMessage {
+  const parsed: unknown = JSON.parse(raw);
+  if (!isClientMessage(parsed)) {
+    throw new Error(`非法的客户端消息：${raw.slice(0, 120)}`);
+  }
+  return parsed;
+}
+
+/** 反序列化服务器消息；非法则抛错 */
+export function decodeServer(raw: string): ServerMessage {
+  const parsed: unknown = JSON.parse(raw);
+  if (!isServerMessage(parsed)) {
+    throw new Error(`非法的服务器消息：${raw.slice(0, 120)}`);
+  }
+  return parsed;
+}
+
+/* ------------------------------------------------------------------ *
+ * 校验
+ * ------------------------------------------------------------------ */
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null;
+}
+
+function isAction(v: unknown): v is Action {
+  if (!isRecord(v)) return false;
+  if (v['type'] === 'drop') {
+    return (
+      typeof v['board'] === 'number' &&
+      typeof v['cell'] === 'number' &&
+      v['board'] >= 1 &&
+      v['board'] <= 9 &&
+      v['cell'] >= 1 &&
+      v['cell'] <= 9
+    );
+  }
+  if (v['type'] === 'designate') {
+    return (
+      typeof v['board'] === 'number' &&
+      typeof v['player'] === 'number' &&
+      v['board'] >= 1 &&
+      v['board'] <= 9 &&
+      (v['player'] === 1 || v['player'] === 2)
+    );
+  }
+  return false;
+}
+
+export function isClientMessage(v: unknown): v is ClientMessage {
+  if (!isRecord(v)) return false;
+  switch (v['type']) {
+    case 'join':
+      return typeof v['roomId'] === 'string' && typeof v['playerId'] === 'string';
+    case 'action':
+      return (
+        typeof v['roomId'] === 'string' &&
+        typeof v['seq'] === 'number' &&
+        isAction(v['action'])
+      );
+    case 'resync':
+      return typeof v['roomId'] === 'string' && typeof v['sinceSeq'] === 'number';
+    case 'leave':
+      return typeof v['roomId'] === 'string';
+    default:
+      return false;
+  }
+}
+
+export function isServerMessage(v: unknown): v is ServerMessage {
+  if (!isRecord(v)) return false;
+  switch (v['type']) {
+    case 'welcome':
+      return (
+        typeof v['protocolVersion'] === 'number' &&
+        isRecord(v['room']) &&
+        Array.isArray(v['actions']) &&
+        isRecord(v['snapshot'])
+      );
+    case 'state':
+      return (
+        typeof v['roomId'] === 'string' &&
+        Array.isArray(v['actions']) &&
+        isRecord(v['snapshot'])
+      );
+    case 'rejected':
+      return typeof v['seq'] === 'number' && typeof v['reason'] === 'string' && isRecord(v['snapshot']);
+    case 'error':
+      return typeof v['message'] === 'string';
+    case 'opponent':
+      return typeof v['playerId'] === 'string' && typeof v['online'] === 'boolean';
+    default:
+      return false;
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * 客户端复算
+ * ------------------------------------------------------------------ */
+
+import { applyAction, createInitialState } from '@jiugong/rules-core';
+
+/** 复算结果 */
+export interface ReplayResult {
+  readonly state: GameState;
+  /** 与服务器快照是否一致 */
+  readonly matches: boolean;
+  /** 第一个不一致的动作序号（-1 表示动作本身就没问题，是快照不符） */
+  readonly divergedAt: number;
+}
+
+/**
+ * 客户端复算：把动作流从头跑一遍，与服务器快照比对。
+ *
+ * 这是**防作弊与防 bug 的核心**：
+ *   - 服务器说状态是 X，客户端自己算出来也必须是 X
+ *   - 不一致 → 说明客户端与服务器的实现有分歧，或有人伪造了消息
+ */
+export function replayAndVerify(
+  actions: readonly RecordedAction[],
+  serverSnapshot: GameState,
+): ReplayResult {
+  let state = createInitialState();
+
+  for (const rec of actions) {
+    try {
+      state = applyAction(state, rec.action).state;
+    } catch {
+      // 动作非法 —— 停在这里，与快照必然不符
+      return { state, matches: false, divergedAt: rec.seq };
+    }
+  }
+
+  const matches = statesEqual(state, serverSnapshot);
+  return { state, matches, divergedAt: matches ? -1 : actions.length };
+}
+
+/** 比较两个状态是否等价（只看影响对局结果的字段） */
+export function statesEqual(a: GameState, b: GameState): boolean {
+  if (a.cells.length !== b.cells.length) return false;
+  for (let i = 0; i < a.cells.length; i++) {
+    if (a.cells[i] !== b.cells[i]) return false;
+  }
+  if (a.owners.length !== b.owners.length) return false;
+  for (let i = 0; i < a.owners.length; i++) {
+    if (a.owners[i] !== b.owners[i]) return false;
+  }
+  return (
+    a.turn === b.turn &&
+    a.forced === b.forced &&
+    a.chooser === b.chooser &&
+    a.status === b.status &&
+    a.winner === b.winner &&
+    a.moveCount === b.moveCount &&
+    a.firstMoveDone === b.firstMoveDone
+  );
+}

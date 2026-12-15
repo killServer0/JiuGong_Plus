@@ -14,8 +14,13 @@ import {
   applyAction,
   awaitingDesignation,
   createInitialState,
+  exportSave,
   isOver,
+  parseSave,
   playableBoards,
+  replay as replayActions,
+  stringifySave,
+  undoActions,
 } from '@jiugong/rules-core';
 import type {
   Action,
@@ -26,6 +31,7 @@ import type {
   Player,
 } from '@jiugong/rules-core';
 import { DIFFICULTIES, chooseAiMove, decider } from '@jiugong/ai';
+import { OnlineClient } from './online.js';
 import type { Difficulty } from '@jiugong/ai';
 
 /* ------------------------------------------------------------------ *
@@ -85,6 +91,8 @@ export class GameView {
   private state: GameState = createInitialState();
   /** AI 是否正在思考 */
   private aiThinking = false;
+  /** 联机状态条 */
+  private onlineEl: HTMLDivElement | null = null;
 
   constructor(root: HTMLElement, private readonly cb: ViewCallbacks) {
     this.root = root;
@@ -271,6 +279,28 @@ export class GameView {
     }
   }
 
+  /** 联机状态提示（显示在状态条上方） */
+  setOnlineStatus(status: string, detail?: string): void {
+    const text = detail ? status + '：' + detail : status;
+    if (!this.onlineEl) {
+      this.onlineEl = document.createElement('div');
+      this.onlineEl.className = 'jg-online';
+      this.onlineEl.setAttribute('data-testid', 'online-status');
+      this.root.insertBefore(this.onlineEl, this.statusEl);
+    }
+    this.onlineEl.textContent = text;
+    this.onlineEl.dataset['status'] = status;
+  }
+
+  /** 往走子记录里追加一条消息 */
+  addLog(kind: 'info' | 'error', text: string): void {
+    this.root.querySelector('.jg-log-empty')?.remove();
+    const li = document.createElement('li');
+    li.className = 'jg-log-item jg-log-item--' + kind;
+    li.textContent = text;
+    this.logEl.prepend(li);
+  }
+
   /** 切换「AI 思考中」的界面提示 */
   setAiThinking(on: boolean): void {
     this.aiThinking = on;
@@ -285,10 +315,34 @@ export class GameView {
     }
   }
 
+  /**
+   * 用完整事件流**重建**走子记录。
+   *
+   * 悔棋 / 导入存档后，之前的增量记录已经无效 —— 必须清掉重来，
+   * 否则会出现「棋盘空了但记录还在」这类不一致。
+   *
+   * 事件流由内核重放动作历史得到，与局面严格对应。
+   */
+  rebuildLog(events: readonly GameEvent[]): void {
+    this.logEl.replaceChildren();
+    this.renderLog(events);
+  }
+
   private renderLog(events: readonly GameEvent[]): void {
     if (events.length === 0) {
-      // 空态：没有记录时显示提示，而不是一个空框。
+      // 空态：还没有任何记录时显示提示，而不是一个空框。
       // 必须去重 —— render 会被反复调用，否则会追加出多个空态提示。
+      // ⚠️ 判断依据是**棋盘上有没有子**，不是 events 是否为空 ——
+      //    联机模式下状态由服务器推送，events 可能为空但盘上已有子。
+      const hasStones = this.state.cells.some((v) => v !== 0);
+
+      if (hasStones) {
+        // 盘上已有子（如导入存档）：**移除**可能残留的空态提示再返回，
+        // 否则会出现「明明走了棋，却还显示还没有落子」。
+        this.root.querySelector('.jg-log-empty')?.remove();
+        return;
+      }
+
       if (!this.root.querySelector('.jg-log-empty')) {
         const empty = document.createElement('div');
         empty.className = 'jg-log-empty';
@@ -300,7 +354,7 @@ export class GameView {
       return;
     }
 
-    // 有记录了：移除空态
+    // 有记录了（或盘上已有子）：移除空态
     this.root.querySelector('.jg-log-empty')?.remove();
 
     for (const ev of events) {
@@ -353,15 +407,23 @@ export class GameView {
  * ------------------------------------------------------------------ */
 
 /** 对局模式 */
-export type GameMode = 'pvp' | 'pve';
+export type GameMode = 'pvp' | 'pve' | 'online';
 
 export interface GameOptions {
-  /** 对局模式：双人对战 or 人机对战 */
+  /** 对局模式：双人对战 / 人机对战 / 联机对战 */
   readonly mode: GameMode;
   /** 人机对战时，AI 执子方 */
   readonly aiPlayer: Player;
   /** 难度 */
   readonly difficulty: Difficulty;
+  /** 联机服务器地址（ws://…） */
+  readonly serverUrl?: string | undefined;
+  /** 联机房间号 */
+  readonly roomId?: string | undefined;
+  /** 联机玩家标识 */
+  readonly playerId?: string | undefined;
+  /** 状态变化回调（用于同步外部 UI，如悔棋按钮的可用状态） */
+  readonly onStateChange?: (() => void) | undefined;
 }
 
 export class GameController {
@@ -371,12 +433,29 @@ export class GameController {
   private readonly view: GameView;
   private options: GameOptions;
   private aiTimer: number | null = null;
+  /** 联机客户端 */
+  private online: OnlineClient | null = null;
+  /** 联机状态提示 */
+  private onlineStatus = '';
+  /**
+   * 本局的动作历史。
+   *
+   * 只记动作不记状态 —— 状态可由内核确定性复算。
+   * 这是导出存档、以及将来做「悔棋」的唯一数据源。
+   */
+  private actionHistory: Action[] = [];
+  /** 对局开始时间（用于存档元信息） */
+  private startedAt = new Date().toISOString();
 
   constructor(root: HTMLElement, options?: Partial<GameOptions>) {
     this.options = {
       mode: options?.mode ?? 'pvp',
       aiPlayer: options?.aiPlayer ?? 2,
       difficulty: options?.difficulty ?? DIFFICULTIES.normal,
+      serverUrl: options?.serverUrl,
+      roomId: options?.roomId,
+      playerId: options?.playerId,
+      onStateChange: options?.onStateChange,
     };
     this.view = new GameView(root, {
       onCellClick: (board, cell) => this.handleCellClick(board, cell),
@@ -398,14 +477,184 @@ export class GameController {
   reset(): void {
     this.cancelAi();
     this.state = createInitialState();
+    this.actionHistory = [];
+    this.startedAt = new Date().toISOString();
+    this.view.rebuildLog([]);
     this.view.render(this.state, []);
-    this.maybeTriggerAi();
+    this.options.onStateChange?.();
+    if (this.options.mode === 'online') {
+      this.connectOnline();
+    } else {
+      this.maybeTriggerAi();
+    }
   }
 
-  /** 切换对局模式（会重开一局） */
-  setOptions(next: Partial<GameOptions>): void {
+  /** 本局已走的动作数（供测试与 UI 读取） */
+  getActionCount(): number {
+    return this.actionHistory.length;
+  }
+
+  /**
+   * 悔棋：撤销末尾 `steps` 步。
+   *
+   * 用内核的 `undoActions` 重放剩余动作，而不是缓存历史状态 ——
+   * 这样撤销后的局面与「从一开始就少走这几步」完全一致，不会漂移。
+   *
+   * 联机模式下不允许悔棋（服务器权威，单方面撤销会导致两端不一致）。
+   *
+   * @returns 实际撤销的步数；不可悔棋时返回 0
+   */
+  undo(steps = 1): number {
+    if (this.options.mode === 'online') return 0;
+    if (this.actionHistory.length === 0) return 0;
+
     this.cancelAi();
-    this.options = { ...this.options, ...next };
+
+    const result = undoActions(this.actionHistory, steps);
+    if (result.undone === 0) return 0;
+
+    this.actionHistory = [...result.actions];
+    this.state = result.state;
+    this.view.render(this.state, []);
+    // 悔棋后旧记录已失效：用重放得到的完整事件流重建
+    this.view.rebuildLog(this.fullEvents());
+    this.options.onStateChange?.();
+    return result.undone;
+  }
+
+  /** 用动作历史重放，得到完整事件流（供重建日志） */
+  private fullEvents(): GameEvent[] {
+    const record = replayActions(createInitialState(), this.actionHistory);
+    return record.events as GameEvent[];
+  }
+
+  /** 是否可以悔棋（供 UI 决定按钮状态） */
+  canUndo(): boolean {
+    return this.options.mode !== 'online' && this.actionHistory.length > 0;
+  }
+
+  /**
+   * 导出本局存档（JSON 字符串）。
+   *
+   * 只导出动作序列 —— 局面由内核复算，不存冗余状态。
+   */
+  exportGame(): string {
+    const save = exportSave(this.actionHistory, {
+      playerA: 'A',
+      playerB: this.options.mode === 'pve' ? `AI（${this.options.difficulty.name}）` : 'B',
+      startedAt: this.startedAt,
+      note:
+        this.options.mode === 'online'
+          ? `联机 · 房间 ${this.options.roomId ?? ''}`
+          : this.options.mode === 'pve'
+            ? '人机对战'
+            : '双人对战',
+    });
+    return stringifySave(save);
+  }
+
+  /**
+   * 导入存档并恢复到对应局面。
+   *
+   * 安全性：`parseSave` 会用内核完整重放一遍验证动作合法性，
+   * 坏存档在这里被拒绝，不会让界面进入非法局面。
+   *
+   * @returns 成功时返回 null，失败时返回原因
+   */
+  importGame(json: string): string | null {
+    const result = parseSave(json);
+    if (!result.ok) return result.reason;
+
+    // 导入意味着接管当前局面 —— 先退出 AI / 联机，避免它们继续写入
+    this.cancelAi();
+    if (this.options.mode === 'online') {
+      this.online?.disconnect();
+      this.online = null;
+    }
+
+    this.actionHistory = [...result.save.actions];
+    this.startedAt = result.save.meta.startedAt ?? new Date().toISOString();
+    this.state = result.record.final;
+    this.view.render(this.state, []);
+    // 导入后旧记录已失效：用重放得到的完整事件流重建
+    this.view.rebuildLog(this.fullEvents());
+    this.options.onStateChange?.();
+    return null;
+  }
+
+  /** 联机客户端（测试可读） */
+  getOnlineClient(): OnlineClient | null {
+    return this.online;
+  }
+
+  /** 联机状态提示 */
+  getOnlineStatus(): string {
+    return this.onlineStatus;
+  }
+
+  /** 连接联机服务器 */
+  private connectOnline(): void {
+    this.online?.disconnect();
+
+    const url = this.options.serverUrl;
+    const roomId = this.options.roomId;
+    const playerId = this.options.playerId;
+    if (!url || !roomId || !playerId) {
+      this.onlineStatus = '联机参数不完整';
+      this.view.setOnlineStatus('error', '联机参数不完整');
+      return;
+    }
+
+    this.online = new OnlineClient(url, roomId, playerId, {
+      onState: (state) => {
+        this.state = state;
+        this.view.render(this.state, []);
+      },
+      onStatus: (status, detail) => {
+        this.onlineStatus = detail ?? status;
+        this.view.setOnlineStatus(status, detail);
+      },
+      onRejected: (reason) => {
+        this.view.addLog('error', '动作被拒绝：' + reason);
+      },
+      onOpponent: (online) => {
+        this.view.addLog('info', online ? '对手已上线' : '对手已离线');
+      },
+      onDiverged: (detail) => {
+        this.view.addLog('error', '状态分歧：' + detail);
+      },
+    });
+    this.online.connect();
+  }
+
+  /**
+   * 切换对局选项。
+   *
+   * ⚠️ **只在真正变化时才重开**。
+   *
+   * 原来的实现无条件 reset()，而联机模式下 reset 会重建 WebSocket。
+   * 界面上一连串控件变化（如 fill 各输入框 + selectOption）会触发多次
+   * change，于是连接被反复重建 —— 最后一次重建时 socket 还在 CONNECTING，
+   * 玩家的点击进了待发队列却迟迟发不出去。
+   *
+   * 这里比较关键字段，完全没变就什么也不做。
+   */
+  setOptions(next: Partial<GameOptions>): void {
+    const prev = this.options;
+    const merged: GameOptions = { ...prev, ...next };
+
+    const unchanged =
+      prev.mode === merged.mode &&
+      prev.aiPlayer === merged.aiPlayer &&
+      prev.difficulty === merged.difficulty &&
+      prev.serverUrl === merged.serverUrl &&
+      prev.roomId === merged.roomId &&
+      prev.playerId === merged.playerId;
+
+    if (unchanged) return;
+
+    this.cancelAi();
+    this.options = merged;
     this.reset();
   }
 
@@ -426,10 +675,21 @@ export class GameController {
   }
 
   private apply(action: Action): void {
+    // 联机模式：**本地不预演**。动作发给服务器，等广播回来再更新状态。
+    // 理由：服务器权威。若本地先改了状态，两端就会不一致。
+    if (this.options.mode === 'online') {
+      this.online?.submit(action);
+      return;
+    }
+
     try {
       const result = applyAction(this.state, action);
       this.state = result.state;
+      // 只有**内核接受**的动作才进历史。
+      // 非法动作在 catch 里被丢弃，历史因此始终可重放。
+      this.actionHistory.push(action);
       this.view.render(this.state, result.events);
+      this.options.onStateChange?.();
     } catch {
       // 非法动作：静默忽略（UI 已通过 disabled / 高亮表达可落点范围）
       return;

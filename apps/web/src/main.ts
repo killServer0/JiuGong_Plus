@@ -22,6 +22,7 @@ modeSelect.setAttribute('aria-label', '对局模式');
 for (const [value, label] of [
   ['pvp', '双人对战'],
   ['pve', '人机对战'],
+  ['online', '联机对战'],
 ] as const) {
   const opt = document.createElement('option');
   opt.value = value;
@@ -57,6 +58,33 @@ for (const key of ['easy', 'normal', 'hard', 'expert'] as const) {
 }
 difficultySelect.value = 'normal';
 
+const serverInput = document.createElement('input');
+serverInput.id = 'server';
+serverInput.className = 'jg-input';
+serverInput.type = 'text';
+serverInput.setAttribute('data-testid', 'server-input');
+serverInput.setAttribute('aria-label', '联机服务器地址');
+serverInput.value = 'ws://127.0.0.1:5181';
+serverInput.placeholder = 'ws://…';
+
+const roomInput = document.createElement('input');
+roomInput.id = 'room';
+roomInput.className = 'jg-input';
+roomInput.type = 'text';
+roomInput.setAttribute('data-testid', 'room-input');
+roomInput.setAttribute('aria-label', '房间号');
+roomInput.value = 'room1';
+roomInput.placeholder = '房间号';
+
+const nameInput = document.createElement('input');
+nameInput.id = 'name';
+nameInput.className = 'jg-input';
+nameInput.type = 'text';
+nameInput.setAttribute('data-testid', 'name-input');
+nameInput.setAttribute('aria-label', '玩家名');
+nameInput.value = '玩家' + Math.random().toString(36).slice(2, 6);
+nameInput.placeholder = '玩家名';
+
 const restartBtn = document.createElement('button');
 restartBtn.id = 'restart';
 restartBtn.type = 'button';
@@ -64,7 +92,62 @@ restartBtn.className = 'jg-btn';
 restartBtn.textContent = '重新开始';
 restartBtn.setAttribute('data-testid', 'restart');
 
-controls.append(modeSelect, aiSideSelect, difficultySelect, restartBtn);
+const exportBtn = document.createElement('button');
+exportBtn.id = 'export';
+exportBtn.type = 'button';
+exportBtn.className = 'jg-btn';
+exportBtn.textContent = '导出对局';
+exportBtn.setAttribute('data-testid', 'export-game');
+
+const importBtn = document.createElement('button');
+importBtn.id = 'import';
+importBtn.type = 'button';
+importBtn.className = 'jg-btn';
+importBtn.textContent = '导入对局';
+importBtn.setAttribute('data-testid', 'import-game');
+
+const undoBtn = document.createElement('button');
+undoBtn.id = 'undo';
+undoBtn.type = 'button';
+undoBtn.className = 'jg-btn';
+undoBtn.textContent = '悔棋';
+undoBtn.setAttribute('data-testid', 'undo');
+
+const importInput = document.createElement('input');
+importInput.id = 'import-file';
+importInput.type = 'file';
+importInput.accept = '.json,application/json';
+importInput.style.display = 'none';
+importInput.setAttribute('data-testid', 'import-file');
+
+controls.append(
+  modeSelect,
+  aiSideSelect,
+  difficultySelect,
+  serverInput,
+  roomInput,
+  nameInput,
+  restartBtn,
+  undoBtn,
+  exportBtn,
+  importBtn,
+  importInput,
+);
+
+/** 按模式显示/隐藏相关控件 —— 联机模式下没有 AI，隐藏以免误导 */
+function syncControlVisibility(): void {
+  const mode = modeSelect.value;
+  const isPve = mode === 'pve';
+  aiSideSelect.style.display = isPve ? '' : 'none';
+  difficultySelect.style.display = isPve ? '' : 'none';
+  // 联机相关输入框**始终显示** —— 用户要先填参数才能连上，
+  // 若在非联机模式隐藏，就没法先填好再切模式。
+  serverInput.style.display = '';
+  roomInput.style.display = '';
+  nameInput.style.display = '';
+}
+
+syncControlVisibility();
 app.append(controls);
 
 // ---------- 棋盘容器（视图渲染时只清这个）----------
@@ -72,20 +155,29 @@ const boardHost = document.createElement('div');
 boardHost.className = 'jg-host';
 app.append(boardHost);
 
-const controller = new GameController(boardHost);
+const controller = new GameController(boardHost, {
+  onStateChange: () => syncUndoButton(),
+});
+
+// 初始同步一次按钮状态（此时 controller 已就绪）
+syncUndoButton();
 
 /** 读控件值 */
 function readOptions() {
   return {
-    mode: modeSelect.value === 'pve' ? ('pve' as const) : ('pvp' as const),
+    mode: modeSelect.value === 'pve' ? ('pve' as const) : modeSelect.value === 'online' ? ('online' as const) : ('pvp' as const),
     aiPlayer: Number(aiSideSelect.value) as Player,
     difficulty: DIFFICULTIES[difficultySelect.value as keyof typeof DIFFICULTIES]!,
+    serverUrl: serverInput.value.trim(),
+    roomId: roomInput.value.trim(),
+    playerId: nameInput.value.trim() || 'p-' + Math.random().toString(36).slice(2, 8),
   };
 }
 
 // 控件变化 → 切模式并重开
-for (const el of [modeSelect, aiSideSelect, difficultySelect]) {
+for (const el of [modeSelect, aiSideSelect, difficultySelect, serverInput, roomInput, nameInput]) {
   el.addEventListener('change', () => {
+    syncControlVisibility();
     controller.setOptions(readOptions());
   });
 }
@@ -94,6 +186,83 @@ restartBtn.addEventListener('click', () => {
   controller.reset();
 });
 
+/** 悔棋：撤一步 */
+undoBtn.addEventListener('click', () => {
+  const undone = controller.undo(1);
+  if (undone > 0) {
+    showNotice(`已悔棋 ${undone} 步`);
+  } else {
+    showNotice(
+      controller.getState().status === 'playing' ? '没有可悔的棋' : '本局已结束',
+      true,
+    );
+  }
+  syncUndoButton();
+});
+
+/** 导出：下载为 .json 文件 */
+exportBtn.addEventListener('click', () => {
+  const json = controller.exportGame();
+  const blob = new Blob([json], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  a.href = url;
+  a.download = `jiugong-${stamp}.json`;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  showNotice(`已导出 ${controller.getActionCount()} 步`);
+});
+
+/** 导入：选文件 → 内核复算校验 → 恢复局面 */
+importBtn.addEventListener('click', () => {
+  importInput.value = '';
+  importInput.click();
+});
+
+importInput.addEventListener('change', () => {
+  const file = importInput.files?.[0];
+  if (!file) return;
+
+  void file
+    .text()
+    .then((text) => {
+      const reason = controller.importGame(text);
+      showNotice(reason === null ? '导入成功' : `导入失败：${reason}`, reason !== null);
+    })
+    .catch((e: unknown) => {
+      showNotice(`读取文件失败：${e instanceof Error ? e.message : String(e)}`, true);
+    });
+});
+
+/** 根据「有没有可悔的棋」更新按钮状态 */
+function syncUndoButton(): void {
+  undoBtn.disabled = !controller.canUndo();
+}
+
+/** 短暂提示条 —— 避免用 alert 打断测试与体验 */
+let noticeTimer: number | null = null;
+function showNotice(text: string, isError = false): void {
+  let el = document.querySelector<HTMLDivElement>('.jg-notice');
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'jg-notice';
+    el.setAttribute('data-testid', 'notice');
+    app?.append(el);
+  }
+  el.textContent = text;
+  el.dataset['error'] = isError ? 'true' : 'false';
+  el.classList.add('jg-notice--visible');
+
+  if (noticeTimer !== null) window.clearTimeout(noticeTimer);
+  noticeTimer = window.setTimeout(() => {
+    el?.classList.remove('jg-notice--visible');
+    noticeTimer = null;
+  }, 2600);
+}
+
 // 暴露给浏览器端测试用（Playwright 通过 window 读取状态）
 declare global {
   interface Window {
@@ -101,7 +270,14 @@ declare global {
       getState: () => unknown;
       reset: () => void;
       isAiThinking: () => boolean;
-      setMode: (mode: 'pvp' | 'pve', difficulty?: string) => void;
+      setMode: (mode: 'pvp' | 'pve' | 'online', difficulty?: string) => void;
+      getOnlineStatus: () => string;
+      exportGame: () => string;
+      importGame: (json: string) => string | null;
+      getActionCount: () => number;
+      undo: (steps?: number) => number;
+      canUndo: () => boolean;
+      getOnlineClient: () => unknown;
     };
   }
 }
@@ -115,4 +291,11 @@ window.__jiugong = {
     if (difficulty) difficultySelect.value = difficulty;
     controller.setOptions(readOptions());
   },
+  getOnlineStatus: () => controller.getOnlineStatus(),
+  exportGame: () => controller.exportGame(),
+  importGame: (json) => controller.importGame(json),
+  getActionCount: () => controller.getActionCount(),
+  undo: (steps?: number) => controller.undo(steps),
+  canUndo: () => controller.canUndo(),
+  getOnlineClient: () => controller.getOnlineClient(),
 };

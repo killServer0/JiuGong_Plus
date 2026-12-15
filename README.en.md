@@ -98,7 +98,9 @@ JiuGong_Plus/
 | Web host | ✅ Playable, 17 browser acceptance tests |
 | Cocos host | ⬜ To do |
 | AI opponent | ⬜ To do (core is already decoupled for it) |
-| Online play | ⬜ To do (core already supports deterministic replay) |
+| Online play | ✅ Authoritative server + event sourcing + client re-verification |
+| Game saves | ✅ Export/import JSON, kernel replay validates bad saves |
+| Undo | ✅ Kernel replay based, disabled in online mode |
 
 ## Run locally
 
@@ -113,6 +115,8 @@ pnpm --filter @jiugong/web dev     # open http://127.0.0.1:5180
 pnpm test:rules                    # core scenarios
 pnpm test:mutation                 # core mutation tests
 pnpm test:diff                     # cross-language diff (needs Python)
+pnpm --filter @jiugong/protocol test  # protocol & replay verification
+pnpm --filter @jiugong/server test    # room logic + end-to-end
 pnpm --filter @jiugong/web test:e2e  # browser acceptance (needs chromium)
 ```
 

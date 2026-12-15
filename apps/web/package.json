@@ -13,6 +13,8 @@
   },
   "dependencies": {
     "@jiugong/ai": "workspace:*",
+    "@jiugong/protocol": "workspace:*",
+    "@jiugong/server": "workspace:*",
     "@jiugong/rules-core": "workspace:*"
   },
   "devDependencies": {
