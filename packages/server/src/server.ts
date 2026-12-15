@@ -12,6 +12,7 @@ import type { Server } from 'node:http';
 import { createServer } from 'node:http';
 import {
   PROTOCOL_VERSION,
+  SPECTATOR_SEAT,
   decodeClient,
   encode,
   type ClientMessage,
@@ -19,12 +20,16 @@ import {
   type RoomId,
   type ServerMessage,
 } from '@jiugong/protocol';
+import type { Player } from '@jiugong/rules-core';
 import {
   actionsSince,
   createRoom,
+  joinAsSpectator,
   joinRoom,
+  leaveSpectator,
   roomSummary,
   setOnline,
+  spectatorIds,
   submitAction,
   type Room,
 } from './room.js';
@@ -36,6 +41,8 @@ interface Client {
   readonly roomId: RoomId;
   /** 已收到的最后一个动作序号（用于重连补发） */
   lastSeq: number;
+  /** 是否为观战者（不占座位、不能落子） */
+  readonly spectator: boolean;
 }
 
 /** 服务器 */
@@ -131,6 +138,8 @@ export class GameServer {
       const room = this.rooms.get(client.roomId);
       if (room) {
         setOnline(room, client.playerId, false);
+        // 观战者离场要从名册里移除，否则列表会一直累积
+        if (client.spectator) leaveSpectator(room, client.playerId);
         this.broadcast(room, { type: 'opponent', playerId: client.playerId, online: false });
       }
       this.clients.delete(client);
@@ -145,12 +154,22 @@ export class GameServer {
     switch (msg.type) {
       case 'join': {
         const room = this.getRoom(msg.roomId);
-        const seat = joinRoom(room, msg.playerId, msg.name ?? '');
+
+        // 观战者：不占座位，只接收广播
+        let seat: Player | 0;
+        if (msg.spectator) {
+          joinAsSpectator(room, msg.playerId, msg.name ?? '');
+          seat = SPECTATOR_SEAT;
+        } else {
+          seat = joinRoom(room, msg.playerId, msg.name ?? '');
+        }
+
         const client: Client = {
           socket,
           playerId: msg.playerId,
           roomId: msg.roomId,
           lastSeq: -1,
+          spectator: seat === SPECTATOR_SEAT,
         };
         this.clients.add(client);
 
@@ -162,12 +181,13 @@ export class GameServer {
             seat1: room.seat1?.playerId ?? null,
             seat2: room.seat2?.playerId ?? null,
             yourSeat: seat,
+            spectators: spectatorIds(room),
           },
           actions: room.actions,
           snapshot: room.state,
         });
 
-        // 通知对手有人进来了
+        // 通知房间里其他人有人进来了
         this.broadcast(room, { type: 'opponent', playerId: msg.playerId, online: true }, msg.playerId);
         return client;
       }
@@ -219,6 +239,7 @@ export class GameServer {
         const room = this.rooms.get(existing.roomId);
         if (room) {
           setOnline(room, existing.playerId, false);
+          if (existing.spectator) leaveSpectator(room, existing.playerId);
           this.broadcast(room, { type: 'opponent', playerId: existing.playerId, online: false });
         }
         this.clients.delete(existing);

@@ -19,6 +19,9 @@
 | 回放帧必须与「走前 N 步」一致 | `packages/rules-core/tests/replay.test.ts` |
 | 「回放存档」不得改动当前对局（与「导入」的区别） | `apps/web/tests/e2e/replay-file.spec.ts` |
 | 动作历史必须走统一入口 `getActions()`（联机时数据源不同） | `apps/web/src/view.ts` + `online-history.spec.ts` |
+| `setOptions` 幂等判断必须覆盖所有影响对局的字段 | 漏掉 `spectator` 会让勾选观战被「无变化」吞掉 |
+| 观战者改身份时须让出已有座位 | `packages/server/tests/spectator.test.ts`（实测 bug 回归） |
+| 同端口重启服务前必须等端口释放 | `apps/web/tests/e2e/reconnect.spec.ts` 的 `waitPortFree` |
 | 测试全绿不等于测试有效 | `packages/rules-core/tests/mutation.test.ts`（8 变异）+ `apps/web/tests/e2e/effectiveness.spec.ts`（4 注入） |
 | 两份实现必须独立 | `packages/rules-core/tests/python_oracle.py` 不 import 仓库里的 Python 版 |
 | 改了内核必须同步跨语言差分 | `pnpm test:diff`（TS vs Python 逐手比对） |
@@ -140,11 +143,11 @@ pnpm --filter @jiugong/ai typecheck            # AI 类型检查
 pnpm --filter @jiugong/ai test                # 34 例 AI 场景
 pnpm --filter @jiugong/ai test:mutation        # 8 变异（AI 测试有效性）
 
-pnpm --filter @jiugong/protocol test          # 13 例协议/复算校验
-pnpm --filter @jiugong/server test            # 20 例房间逻辑 + 端到端
+pnpm --filter @jiugong/protocol test          # 19 例协议/复算校验 + 观战消息
+pnpm --filter @jiugong/server test            # 32 例房间逻辑 + 观战 + 端到端
 
 pnpm --filter @jiugong/web typecheck          # Web 类型检查
-pnpm --filter @jiugong/web test:e2e           # 78 例浏览器验收（含联机、存档、悔棋、回放）
+pnpm --filter @jiugong/web test:e2e           # 88 例浏览器验收（含联机、观战、重连、存档、悔棋、回放）
 pnpm --filter @jiugong/web dev                # 本地起服务（:5180）
 ```
 

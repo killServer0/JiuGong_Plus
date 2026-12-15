@@ -123,6 +123,21 @@ replayBtn.className = 'jg-btn';
 replayBtn.textContent = '回放本局';
 replayBtn.setAttribute('data-testid', 'replay-open');
 
+/** 观战模式：以旁观者身份加入房间（不占座位） */
+const spectatorWrap = document.createElement('label');
+spectatorWrap.className = 'jg-check';
+spectatorWrap.setAttribute('data-testid', 'spectator-wrap');
+
+const spectatorCheck = document.createElement('input');
+spectatorCheck.type = 'checkbox';
+spectatorCheck.id = 'spectator';
+spectatorCheck.setAttribute('data-testid', 'spectator-toggle');
+
+const spectatorText = document.createElement('span');
+spectatorText.textContent = '观战';
+
+spectatorWrap.append(spectatorCheck, spectatorText);
+
 const replayFileBtn = document.createElement('button');
 replayFileBtn.id = 'replay-file';
 replayFileBtn.type = 'button';
@@ -151,6 +166,7 @@ controls.append(
   serverInput,
   roomInput,
   nameInput,
+  spectatorWrap,
   restartBtn,
   undoBtn,
   exportBtn,
@@ -172,6 +188,8 @@ function syncControlVisibility(): void {
   serverInput.style.display = '';
   roomInput.style.display = '';
   nameInput.style.display = '';
+  // 观战只在联机模式有意义
+  spectatorWrap.style.display = mode === 'online' ? '' : 'none';
 }
 
 syncControlVisibility();
@@ -203,11 +221,20 @@ function readOptions() {
     serverUrl: serverInput.value.trim(),
     roomId: roomInput.value.trim(),
     playerId: nameInput.value.trim() || 'p-' + Math.random().toString(36).slice(2, 8),
+    spectator: spectatorCheck.checked,
   };
 }
 
 // 控件变化 → 切模式并重开
-for (const el of [modeSelect, aiSideSelect, difficultySelect, serverInput, roomInput, nameInput]) {
+for (const el of [
+  modeSelect,
+  aiSideSelect,
+  difficultySelect,
+  serverInput,
+  roomInput,
+  nameInput,
+  spectatorCheck,
+]) {
   el.addEventListener('change', () => {
     syncControlVisibility();
     controller.setOptions(readOptions());
@@ -380,6 +407,8 @@ declare global {
       getActions: () => unknown[];
       openReplay: () => void;
       openReplayFromJson: (json: string) => string | null;
+      isSpectating: () => boolean;
+      setSpectator: (on: boolean) => void;
     };
   }
 }
@@ -402,6 +431,10 @@ window.__jiugong = {
   getOnlineClient: () => controller.getOnlineClient(),
   getActions: () => controller.getActions(),
   openReplay: () => openCurrentGameReplay(),
+  isSpectating: () => controller.isSpectating(),
+  setSpectator: (on: boolean) => {
+    spectatorCheck.checked = on;
+  },
   openReplayFromJson: (json: string) => {
     const r = parseSave(json);
     if (!r.ok) return r.reason;

@@ -38,7 +38,19 @@ export type RoomId = string;
  * ------------------------------------------------------------------ */
 
 export type ClientMessage =
-  | { readonly type: 'join'; readonly roomId: RoomId; readonly playerId: PlayerId; readonly name?: string }
+  | {
+      readonly type: 'join';
+      readonly roomId: RoomId;
+      readonly playerId: PlayerId;
+      readonly name?: string;
+      /**
+       * 以观战者身份加入。
+       *
+       * 观战者**不占座位**，只能接收广播、不能提交动作。
+       * 省略或 false 表示正常入座。
+       */
+      readonly spectator?: boolean;
+    }
   | { readonly type: 'action'; readonly roomId: RoomId; readonly seq: number; readonly action: Action }
   | { readonly type: 'resync'; readonly roomId: RoomId; readonly sinceSeq: number }
   | { readonly type: 'leave'; readonly roomId: RoomId };
@@ -54,9 +66,19 @@ export interface RoomInfo {
   readonly seat1: PlayerId | null;
   /** 座位 2 的玩家 */
   readonly seat2: PlayerId | null;
-  /** 你是哪个座位 */
-  readonly yourSeat: Player;
+  /**
+   * 你是哪个座位。
+   *
+   * **观战者为 0** —— 用 0 而不是 null，因为 Player 类型是 1|2，
+   * 这里放宽为 0|Player，调用方必须先判断 `yourSeat !== 0` 才能当玩家用。
+   */
+  readonly yourSeat: Player | 0;
+  /** 当前观战者 id 列表（不含自己时也会包含他人） */
+  readonly spectators: readonly PlayerId[];
 }
+
+/** 观战者座位常量 —— 比魔法数字 0 更可读 */
+export const SPECTATOR_SEAT = 0;
 
 export type ServerMessage =
   | {
@@ -164,8 +186,12 @@ function isAction(v: unknown): v is Action {
 export function isClientMessage(v: unknown): v is ClientMessage {
   if (!isRecord(v)) return false;
   switch (v['type']) {
-    case 'join':
-      return typeof v['roomId'] === 'string' && typeof v['playerId'] === 'string';
+    case 'join': {
+      if (typeof v['roomId'] !== 'string' || typeof v['playerId'] !== 'string') return false;
+      // spectator 可省略；给了就必须是布尔
+      const spec = v['spectator'];
+      return spec === undefined || typeof spec === 'boolean';
+    }
     case 'action':
       return (
         typeof v['roomId'] === 'string' &&

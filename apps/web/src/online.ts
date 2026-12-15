@@ -55,17 +55,41 @@ export class OnlineClient {
   private readonly actions: RecordedAction[] = [];
   private state: GameState = createInitialState();
   private status: OnlineStatus = 'idle';
-  private yourSeat: Player = 1;
+  /**
+   * 自己的座位。
+   *
+   * 观战者为 0 —— 调用方必须先判断 `!== 0` 才能当 Player 用。
+   */
+  private yourSeat: Player | 0 = 1;
   private nextSeq = 0;
   /** socket 未就绪时暂存的动作，连接就绪后补发 */
   private pending: ClientMessage[] = [];
+
+  /* ---------------- 自动重连 ---------------- */
+
+  /** 重连定时器 */
+  private reconnectTimer: number | null = null;
+  /** 已连续重试次数（成功后归零） */
+  private retryCount = 0;
+  /** 是否被主动断开（主动断开不重连） */
+  private closedByUser = false;
+  /** 是否以观战者身份加入 */
+  private readonly spectator: boolean;
+
+  /** 重连退避上限（毫秒） */
+  private static readonly MAX_BACKOFF = 15_000;
+  /** 初始退避（毫秒） */
+  private static readonly BASE_BACKOFF = 600;
 
   constructor(
     private readonly url: string,
     private readonly roomId: RoomId,
     private readonly playerId: PlayerId,
     private readonly cb: ClientCallbacks = {},
-  ) {}
+    spectator = false,
+  ) {
+    this.spectator = spectator;
+  }
 
   /** 当前状态（客户端复算出来的） */
   getState(): GameState {
@@ -73,8 +97,13 @@ export class OnlineClient {
   }
 
   /** 你的座位 */
-  getSeat(): Player {
+  getSeat(): Player | 0 {
     return this.yourSeat;
+  }
+
+  /** 是否为观战者 */
+  isSpectator(): boolean {
+    return this.spectator;
   }
 
   /** 当前连接状态 */
@@ -102,16 +131,23 @@ export class OnlineClient {
 
   /** 连接并加入房间 */
   connect(): void {
+    // 手动 connect 视为「用户希望连接」
+    this.closedByUser = false;
+    this.clearReconnect();
+
     this.setStatus('connecting');
     const socket = new WebSocket(this.url);
     this.socket = socket;
 
     socket.addEventListener('open', () => {
       this.setStatus('connected');
+      this.retryCount = 0;
+
       this.send({
         type: 'join',
         roomId: this.roomId,
         playerId: this.playerId,
+        ...(this.spectator ? { spectator: true } : {}),
       });
       // 补发连接期间积压的动作
       const queued = this.pending.splice(0);
@@ -131,7 +167,15 @@ export class OnlineClient {
 
     socket.addEventListener('close', () => {
       this.socket = null;
+
+      // 主动断开（disconnect）不重连
+      if (this.closedByUser) {
+        this.setStatus('idle');
+        return;
+      }
+
       this.setStatus('disconnected');
+      this.scheduleReconnect();
     });
 
     socket.addEventListener('error', () => {
@@ -141,6 +185,10 @@ export class OnlineClient {
 
   /** 断开 */
   disconnect(): void {
+    // 标记为「主动断开」—— close 事件里据此决定不重连
+    this.closedByUser = true;
+    this.clearReconnect();
+
     this.pending.length = 0;
     if (this.socket) {
       this.send({ type: 'leave', roomId: this.roomId });
@@ -148,6 +196,46 @@ export class OnlineClient {
       this.socket = null;
     }
     this.setStatus('idle');
+  }
+
+  /** 是否正在等待重连（测试与 UI 可读） */
+  isReconnecting(): boolean {
+    return this.reconnectTimer !== null;
+  }
+
+  /** 已重试次数 */
+  getRetryCount(): number {
+    return this.retryCount;
+  }
+
+  /** 清掉重连定时器 */
+  private clearReconnect(): void {
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  /**
+   * 安排一次重连（指数退避）。
+   *
+   * 退避序列：600ms → 1.2s → 2.4s → 4.8s → 9.6s → 15s（封顶）。
+   * 连接成功后 retryCount 归零，下次断线又从 600ms 开始。
+   *
+   * 为什么不固定间隔：服务端宕机时固定间隔会变成「每 N 秒打一次」的拒绝服务，
+   * 退避能把重试压力随时间摊薄。
+   */
+  private scheduleReconnect(): void {
+    this.clearReconnect();
+
+    const exp = Math.min(OnlineClient.MAX_BACKOFF, OnlineClient.BASE_BACKOFF * 2 ** this.retryCount);
+    this.retryCount++;
+
+    this.reconnectTimer = window.setTimeout(() => {
+      this.reconnectTimer = null;
+      if (this.closedByUser) return;
+      this.connect();
+    }, exp);
   }
 
   /** 断线重连：请求补发漏掉的动作 */

@@ -12,6 +12,7 @@ import {
   isClientMessage,
   isServerMessage,
   replayAndVerify,
+  SPECTATOR_SEAT,
   type RecordedAction,
   statesEqual,
 } from '../src/index.js';
@@ -153,4 +154,59 @@ describe('状态比较', () => {
     const b = { ...a, owners: [1, 0, 0, 0, 0, 0, 0, 0, 0] };
     expect(statesEqual(a, b)).toBe(false);
   });
+
+describe('观战者消息', () => {
+  it('join 可带 spectator 标记', () => {
+    const msg = {
+      type: 'join' as const,
+      roomId: 'r1',
+      playerId: 'spec',
+      spectator: true,
+    };
+    expect(isClientMessage(msg)).toBe(true);
+    expect(decodeClient(encode(msg))).toEqual(msg);
+  });
+
+  it('spectator 可省略（普通玩家）', () => {
+    const msg = { type: 'join' as const, roomId: 'r1', playerId: 'p1' };
+    expect(isClientMessage(msg)).toBe(true);
+    expect(decodeClient(encode(msg))).toEqual(msg);
+  });
+
+  it('spectator 不是布尔时判为非法', () => {
+    expect(
+      isClientMessage({ type: 'join', roomId: 'r1', playerId: 'p1', spectator: 'yes' }),
+    ).toBe(false);
+    expect(
+      isClientMessage({ type: 'join', roomId: 'r1', playerId: 'p1', spectator: 1 }),
+    ).toBe(false);
+  });
+
+  it('spectator 为 false 也合法', () => {
+    const msg = { type: 'join' as const, roomId: 'r1', playerId: 'p1', spectator: false };
+    expect(isClientMessage(msg)).toBe(true);
+  });
+
+  it('SPECTATOR_SEAT 是 0（与 Player 的 1|2 区分开）', () => {
+    expect(SPECTATOR_SEAT).toBe(0);
+  });
+
+  it('welcome 可携带 spectators 列表', () => {
+    const msg = {
+      type: 'welcome' as const,
+      protocolVersion: 1,
+      room: {
+        roomId: 'r1',
+        seat1: 'p1',
+        seat2: null,
+        yourSeat: SPECTATOR_SEAT as 0,
+        spectators: ['spec1', 'spec2'],
+      },
+      actions: [],
+      snapshot: createInitialState(),
+    };
+    expect(isServerMessage(msg)).toBe(true);
+    expect(decodeServer(encode(msg))).toEqual(msg);
+  });
+});
 });

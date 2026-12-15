@@ -424,6 +424,8 @@ export interface GameOptions {
   readonly playerId?: string | undefined;
   /** 状态变化回调（用于同步外部 UI，如悔棋按钮的可用状态） */
   readonly onStateChange?: (() => void) | undefined;
+  /** 以观战者身份加入联机房间（不占座位、不能落子） */
+  readonly spectator?: boolean | undefined;
 }
 
 export class GameController {
@@ -456,6 +458,7 @@ export class GameController {
       roomId: options?.roomId,
       playerId: options?.playerId,
       onStateChange: options?.onStateChange,
+      spectator: options?.spectator,
     };
     this.view = new GameView(root, {
       onCellClick: (board, cell) => this.handleCellClick(board, cell),
@@ -546,6 +549,11 @@ export class GameController {
   private fullEvents(): GameEvent[] {
     const record = replayActions(createInitialState(), this.actionHistory);
     return record.events as GameEvent[];
+  }
+
+  /** 当前是否为观战（联机观战模式） */
+  isSpectating(): boolean {
+    return this.options.mode === 'online' && this.options.spectator === true;
   }
 
   /** 是否可以悔棋（供 UI 决定按钮状态） */
@@ -653,7 +661,7 @@ export class GameController {
       onDiverged: (detail) => {
         this.view.addLog('error', '状态分歧：' + detail);
       },
-    });
+    }, this.options.spectator === true);
     this.online.connect();
   }
 
@@ -673,13 +681,16 @@ export class GameController {
     const prev = this.options;
     const merged: GameOptions = { ...prev, ...next };
 
+    // ⚠️ 比较的字段必须与 GameOptions 里会影响到对局的字段一致。
+    // 漏掉任何一个（例如 spectator），该字段的修改就会被「无变化」吞掉。
     const unchanged =
       prev.mode === merged.mode &&
       prev.aiPlayer === merged.aiPlayer &&
       prev.difficulty === merged.difficulty &&
       prev.serverUrl === merged.serverUrl &&
       prev.roomId === merged.roomId &&
-      prev.playerId === merged.playerId;
+      prev.playerId === merged.playerId &&
+      prev.spectator === merged.spectator;
 
     if (unchanged) return;
 
@@ -690,6 +701,7 @@ export class GameController {
 
   private handleCellClick(board: BoardIndex, cell: CellIndex): void {
     if (this.aiThinking) return; // AI 思考时不接受输入
+    if (this.isSpectating()) return; // 观战者不能落子
     if (awaitingDesignation(this.state)) {
       // 待指定状态：点击宫内任意空格 = 选这个宫
       this.handleBoardClick(board);
@@ -700,6 +712,7 @@ export class GameController {
 
   private handleBoardClick(board: BoardIndex): void {
     if (this.aiThinking) return;
+    if (this.isSpectating()) return;
     if (!awaitingDesignation(this.state)) return;
     this.apply({ type: 'designate', player: this.state.chooser as Player, board });
   }

@@ -537,3 +537,21 @@ button.jg-btn:focus-visible {
   color: var(--jg-ink);
   text-align: center;
 }
+
+/* ---------- 复选框 ---------- */
+.jg-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 14px;
+  cursor: pointer;
+  user-select: none;
+  color: var(--jg-ink);
+}
+
+.jg-check input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--jg-select);
+  cursor: pointer;
+}

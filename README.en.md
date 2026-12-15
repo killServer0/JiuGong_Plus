@@ -103,6 +103,8 @@ JiuGong_Plus/
 | Undo | ✅ Kernel replay based, disabled in online mode |
 | Replay | ✅ Step/scrub/speed control, read-only board; open a save file to replay |
 | Online export/replay | ✅ History sourced from the server action stream |
+| Spectator mode | ✅ No seat taken, cannot move, sees the game |
+| Auto reconnect | ✅ Exponential backoff (600ms→15s cap) |
 
 ## Run locally
 

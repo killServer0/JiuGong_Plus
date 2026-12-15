@@ -28,6 +28,14 @@ export interface Room {
   readonly roomId: RoomId;
   seat1: Seat | null;
   seat2: Seat | null;
+  /**
+   * 观战者。
+   *
+   * 不占座位、不能提交动作，只接收广播。
+   * 用 Map 而不是数组：重复加入要幂等（同一个 id 只留一条），
+   * 离开时要按 id 精确删除。
+   */
+  readonly spectators: Map<PlayerId, Seat>;
   /** 完整动作流（事件溯源） */
   readonly actions: RecordedAction[];
   /** 权威状态（由动作流复算） */
@@ -47,6 +55,7 @@ export function createRoom(roomId: RoomId): Room {
     roomId,
     seat1: null,
     seat2: null,
+    spectators: new Map(),
     actions: [],
     state: createInitialState(),
     nextSeq: 0,
@@ -58,6 +67,45 @@ export function seatOf(room: Room, playerId: PlayerId): Player | null {
   if (room.seat1?.playerId === playerId) return 1;
   if (room.seat2?.playerId === playerId) return 2;
   return null;
+}
+
+/**
+ * 以观战者身份加入。
+ *
+ * 与入座的区别：
+ *   - 不占座位（座位满了也能进）
+ *   - 不能提交动作（submitAction 会拒绝）
+ *   - 仍然接收全部广播，因此能看到完整对局
+ *
+ * 幂等：同一个 id 重复加入只保留一条。
+ */
+export function joinAsSpectator(room: Room, playerId: PlayerId, name = ''): void {
+  /*
+   * 若这个人已经占了座位，要先**让出座位**再当观战者。
+   *
+   * 为什么会有这种请求：界面上「切到联机模式」和「勾选观战」是两个独立动作，
+   * 前者会先用普通身份连一次（占座），后者再以观战者身份重连。
+   * 如果这里直接 return，第一次占的座位就一直留着 —— 观战者反而成了玩家。
+   */
+  if (room.seat1?.playerId === playerId) room.seat1 = null;
+  if (room.seat2?.playerId === playerId) room.seat2 = null;
+
+  room.spectators.set(playerId, { playerId, name, online: true });
+}
+
+/** 观战者离开 */
+export function leaveSpectator(room: Room, playerId: PlayerId): void {
+  room.spectators.delete(playerId);
+}
+
+/** 观战者是否在房间里 */
+export function isSpectator(room: Room, playerId: PlayerId): boolean {
+  return room.spectators.has(playerId);
+}
+
+/** 当前观战者 id 列表 */
+export function spectatorIds(room: Room): PlayerId[] {
+  return [...room.spectators.keys()];
 }
 
 /** 玩家入座 */
@@ -76,10 +124,12 @@ export function joinRoom(room: Room, playerId: PlayerId, name = ''): Player {
   throw new Error('房间已满');
 }
 
-/** 玩家离线 / 在线 */
+/** 玩家离线 / 在线（含观战者） */
 export function setOnline(room: Room, playerId: PlayerId, online: boolean): void {
   if (room.seat1?.playerId === playerId) room.seat1.online = online;
   if (room.seat2?.playerId === playerId) room.seat2.online = online;
+  const spec = room.spectators.get(playerId);
+  if (spec) spec.online = online;
 }
 
 /**
@@ -99,6 +149,10 @@ export function submitAction(
 ): RoomResult {
   const seat = seatOf(room, playerId);
   if (seat === null) {
+    // 区分「观战者」与「根本不在房间」—— 前者是合法身份，只是不能下棋
+    if (room.spectators.has(playerId)) {
+      return { ok: false, reason: '观战者不能落子' };
+    }
     return { ok: false, reason: '你不在这个房间里' };
   }
   if (room.state.status !== 'playing') {
@@ -134,6 +188,7 @@ export function roomSummary(room: Room) {
     roomId: room.roomId,
     seat1: room.seat1?.playerId ?? null,
     seat2: room.seat2?.playerId ?? null,
+    spectatorCount: room.spectators.size,
     actionCount: room.actions.length,
     status: room.state.status,
   };
