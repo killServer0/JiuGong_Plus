@@ -97,6 +97,44 @@ PWA 让手机能**像 App 一样用**，但「远程」仍取决于服务器可�
 
 ---
 
+## [2.0.0] — 2026-12-16
+
+### 新增
+
+- **Cocos Creator 3.8.8 宿主**（`apps/cocos/`）
+  - 用官方 CLI 构建 web-mobile（`scripts/build-cocos.mjs`）
+  - 渲染层 `JiugongBoard.ts`：Graphics 画线 + Label 画棋子 + 原生 pointerdown
+  - 规则内核零改动复用（复制进 `assets/scripts/core/`，29 KB）
+  - 5 项构建产物验收（Playwright）
+  - 可产出 Android / iOS / 微信小游戏（需相应 SDK）
+- **内核 API 统一**：`decider()` 从 `ai/` 与 `server/` 的两份实现合并进 `rules-core`
+
+### 变更
+
+- `packages/rules-core/src/engine.ts` 新增 `decider(state)` —— 之前 AI 与服务器各抄了一份
+
+### 说明：Cocos 移植踩过的四个运行期坑
+
+| 现象 | 根因 | 解法 |
+|---|---|---|
+| `V8 startup snapshot file` 错误 | `Expand-Archive` 漏解 `snapshot_blob.bin` | 从 ZIP 单独提取 |
+| `bad option: --project` | `ELECTRON_RUN_AS_NODE=1` 让它退化成纯 Node | 构建前清除该变量 |
+| 卡在启动画面 | 场景无 Camera | 代码动态创建 |
+| `component ... is corrupted` | `__type__` 用了 UUID | 改用压缩类 ID |
+| 点击无反应 | Cocos UI 事件收不到、坐标换算错 | 原生 `pointerdown` + 纯数学映射 |
+
+### Cocos 版当前能力
+
+| 能力 | 状态 |
+|---|---|
+| 规则内核（落子/路由/胜负） | ✅ 已联通（`forced=8` 验证 R3.1 正确） |
+| 棋盘渲染 | ✅ 9 宫 + 81 格 + 棋子 + 强制宫高亮 |
+| 触屏操作 | ✅ 原生 pointerdown，命中精确 |
+| 联机对战 | ⬜ 未移植 |
+| AI 对手 | ⬜ 未移植 |
+
+---
+
 ## [Unreleased]
 
 ### 计划中
@@ -289,5 +327,6 @@ PWA 让手机能**像 App 一样用**，但「远程」仍取决于服务器可�
 | 1.7.0 | 观战视角 / 冒烟验证 | 535 |
 | 1.8.0 | YGOMobile 式房间机制 / 稳定性加固 / 反代支持 | 580 |
 | 1.9.0 | PWA（可安装 / 离线可用）/ 手机验收 | 587 |
+| 2.0.0 | Cocos Creator 宿主（可构建可运行） | 598 |
 
-当前总计：**591 个自动测试 + 22 项冒烟检查**。
+当前总计：**593 个自动测试 + 5 项 Cocos 验收 + 22 项冒烟检查**。

@@ -46,6 +46,11 @@
 | Service Worker 只在生产构建注册 | dev 注册会让热更新被旧缓存挡住 |
 | SW 用网络优先而非缓存优先 | 联机游戏跑旧缓存会出现「别人能玩我不能」 |
 | `/health` `/archive` `/rooms` 不进 SW 缓存 | 动态数据必须实时 |
+| Cocos 构建前必须清除 `ELECTRON_RUN_AS_NODE` | 否则退化成纯 Node，`--project` 被拒 |
+| Cocos 场景引用脚本用**压缩类 ID**，不是 UUID | 用 UUID 会 `component corrupted` |
+| Cocos 安装包解压后要补 `snapshot_blob.bin` | `Expand-Archive` 会漏，导致 V8 启动失败 |
+| Cocos 触摸用原生 `pointerdown`，不用 Cocos 事件 | Cocos UI 事件实测收不到 |
+| 改了 rules-core 要跑 `scripts/sync-core.mjs` | Cocos 侧是源码副本 |
 | 测试全绿不等于测试有效 | `packages/rules-core/tests/mutation.test.ts`（8 变异）+ `apps/web/tests/e2e/effectiveness.spec.ts`（4 注入） |
 | 两份实现必须独立 | `packages/rules-core/tests/python_oracle.py` 不 import 仓库里的 Python 版 |
 | 改了内核必须同步跨语言差分 | `pnpm test:diff`（TS vs Python 逐手比对） |
@@ -63,7 +68,7 @@ packages/ai/             AI 对手（评估 + 搜索），只依赖 rules-core
 packages/protocol/      联机消息协议（纯类型 + 编解码 + 复算校验）
 packages/server/        权威对局服务器（事件溯源，ws 传输）
 apps/web/                Web 宿主（Vite + 原生 DOM）
-apps/cocos/              Cocos Creator 宿主（待建）
+apps/cocos/              Cocos Creator 宿主（可构建可运行，内核源码内联）
 ```
 
 **内核与宿主解耦**是硬约定。理由：
