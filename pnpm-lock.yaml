@@ -8,6 +8,12 @@ importers:
 
   .: {}
 
+  apps/cocos:
+    devDependencies:
+      '@playwright/test':
+        specifier: ^1.56.0
+        version: 1.65.2
+
   apps/web:
     dependencies:
       '@jiugong/ai':

@@ -401,3 +401,17 @@ export function designate(
 export function isOver(state: GameState): boolean {
   return state.status !== 'playing';
 }
+
+/**
+ * 当前决策方。
+ *
+ * ⚠️ 本作的决策方**不一定等于行棋方**（这是与 Ultimate Tic-Tac-Toe 的关键差异）：
+ *   - 有待指定（`chooser !== 0`）→ 决策方是**该宫的占领者**，可能是对手
+ *   - 否则 → 决策方就是行棋方
+ *
+ * 这个函数被 AI 搜索、联机权限校验、信令判定共同使用，
+ * 放在内核里保证只有一份实现（曾经在 ai/ 与 server/ 各抄过一份）。
+ */
+export function decider(state: GameState): Player {
+  return state.chooser !== 0 ? (state.chooser as Player) : state.turn;
+}
