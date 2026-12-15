@@ -1116,3 +1116,71 @@ button.jg-btn:focus-visible {
     padding: 5px 8px;
   }
 }
+
+/* ---------- PWA 提示条（安装到桌面 / 新版本） ---------- */
+.jg-pwa-hint {
+  position: fixed;
+  left: 50%;
+  bottom: max(16px, env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 1000;
+
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(92vw, 460px);
+  padding: 10px 14px;
+
+  border-radius: 10px;
+  border: 1px solid var(--jg-line);
+  background: var(--jg-surface);
+  color: var(--jg-ink);
+  font-size: 13px;
+  line-height: 1.5;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 18%);
+}
+
+.jg-pwa-hint-btn {
+  flex: none;
+  padding: 6px 14px;
+  border-radius: 7px;
+  border: 1px solid var(--jg-select);
+  background: var(--jg-select);
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  /* 触屏上按钮够大 */
+  min-height: 34px;
+}
+
+.jg-pwa-hint-close {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--jg-muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.jg-pwa-hint-close:hover {
+  background: var(--jg-line-soft);
+}
+
+@media (max-width: 420px) {
+  .jg-pwa-hint {
+    font-size: 12px;
+    padding: 8px 10px;
+    gap: 8px;
+  }
+
+  .jg-pwa-hint-btn {
+    min-height: 32px;
+    padding: 5px 11px;
+  }
+}

@@ -2,8 +2,31 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+    <!--
+      viewport-fit=cover：iPhone 刘海屏下用满屏幕
+      user-scalable=no：棋类游戏双击缩放没意义，反而容易误触
+    -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+
     <title>九宫 Plus</title>
+    <meta name="description" content="九宫 Plus · 双人策略棋。落子决定对手去向，占领小盘即得一格与一张路由牌。" />
+
+    <!-- PWA -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#23201c" />
+
+    <!-- iOS：Safari 不读 manifest 的部分，需要单独声明 -->
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="九宫" />
+
+    <!-- 图标 -->
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
   </head>
   <body>
     <div id="app">

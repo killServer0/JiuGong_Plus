@@ -6,6 +6,7 @@ import './style.css';
 import { GameController } from './view.js';
 import { ReplayPlayer } from './replay.js';
 import { ArchiveBrowser } from './archive.js';
+import { initPwa } from './pwa.js';
 import { parseSave } from '@jiugong/rules-core';
 import type { Action } from '@jiugong/rules-core';
 import { DIFFICULTIES } from '@jiugong/ai';
@@ -570,4 +571,18 @@ window.__jiugong = {
     openReplay(r.save.actions, '存档回放');
     return null;
   },
+};
+
+/*
+ * PWA：注册 Service Worker、提供「安装到桌面」入口。
+ *
+ * 放在最后初始化 —— 它不影响游戏本身，
+ * 即使注册失败（例如某些浏览器不支持）也不该阻塞主流程。
+ */
+const pwa = initPwa();
+
+// 暴露给浏览器测试
+(window.__jiugong as unknown as Record<string, unknown>)['pwa'] = {
+  canInstall: () => pwa.canInstall(),
+  promptInstall: () => pwa.promptInstall(),
 };

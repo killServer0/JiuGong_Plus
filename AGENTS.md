@@ -43,6 +43,9 @@
 | 断线只标记离线，不立即移除成员 | 手机切后台/网络抖动会断线，移除后重连丢座位 |
 | 空闲房间靠 `sweepIdleRooms` 回收，回收前先落盘 | 防内存只增不减，且数据不丢 |
 | `GameOptions` 新增字段必须同时加进构造器 | 漏了 `onRoleChange` 导致回调永不触发 |
+| Service Worker 只在生产构建注册 | dev 注册会让热更新被旧缓存挡住 |
+| SW 用网络优先而非缓存优先 | 联机游戏跑旧缓存会出现「别人能玩我不能」 |
+| `/health` `/archive` `/rooms` 不进 SW 缓存 | 动态数据必须实时 |
 | 测试全绿不等于测试有效 | `packages/rules-core/tests/mutation.test.ts`（8 变异）+ `apps/web/tests/e2e/effectiveness.spec.ts`（4 注入） |
 | 两份实现必须独立 | `packages/rules-core/tests/python_oracle.py` 不 import 仓库里的 Python 版 |
 | 改了内核必须同步跨语言差分 | `pnpm test:diff`（TS vs Python 逐手比对） |
@@ -169,7 +172,8 @@ pnpm --filter @jiugong/server test            # 209 例房间/观战/持久化/�
 
 pnpm --filter @jiugong/web typecheck          # Web 类型检查
 pnpm --filter @jiugong/web test              # 10 例 Web 单元测试（纯函数）
-pnpm --filter @jiugong/web test:e2e           # 165 例浏览器验收（含联机、房间机制、观战、重连、归档、移动端、存档、悔棋、回放）
+pnpm --filter @jiugong/web test:e2e           # 178 例浏览器验收（含联机、房间机制、观战、PWA、手机、归档、移动端）
+pnpm --filter @jiugong/web test:sw            # 4 例 Service Worker（生产构建 + 离线）
 pnpm --filter @jiugong/web dev                # 本地起服务（:5180）
 ```
 
