@@ -104,11 +104,13 @@ JiuGong_Plus/
 | Replay | ✅ Step/scrub/speed control, read-only board; open a save file to replay |
 | Online export/replay | ✅ History sourced from the server action stream |
 | Spectator mode | ✅ No seat taken, cannot move; multiple spectators (cap 10) |
+| Spectator view | ✅ Identity badge + roster + read-only marker |
 | Auto reconnect | ✅ Exponential backoff (600ms→15s cap) |
 | Persistence | ✅ Atomic writes; restart re-derives state from the action stream |
 | Archiving | ✅ Keep latest 50; browse with filter/paging/delete and replay over HTTP |
 | Mobile | ✅ Phone/tablet/landscape breakpoints, 40px+ tap targets |
 | Config | ✅ CLI / env / config-file precedence |
+| Smoke test | ✅ `pnpm smoke` runs a full real match (22 checks) |
 
 ## Run locally
 
