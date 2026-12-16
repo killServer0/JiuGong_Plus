@@ -175,16 +175,60 @@ test.describe('Cocos 移植验收', () => {
     console.log('  初始状态: ' + JSON.stringify(before)?.slice(0, 200));
     expect(before, '组件应暴露 getState()').not.toBeNull();
 
-    // 点击棋盘中央偏左下（宫 1 大致位置）
+    /*
+     * 用 **Camera.worldToScreen** 拿棋盘中心的屏幕坐标。
+     *
+     * 踩过的坑：用 worldPosition / visibleSize 手算会得到 y=750
+     * （画布只有 720 高）—— 因为 worldPosition 是 Canvas 本地坐标，
+     * 与设计分辨率不是一套单位。必须让引擎自己换算。
+     */
     const canvas = page.locator('#GameCanvas');
     const box = await canvas.boundingBox();
     if (!box) throw new Error('no canvas box');
 
-    // 棋盘在画布中央，宫 1 在左下
-    // 画布坐标系：左上为原点
-    const cx = box.x + box.width * 0.32;
-    const cy = box.y + box.height * 0.72;
-    await page.mouse.click(cx, cy);
+    const center = await page.evaluate(() => {
+      const w = window as unknown as {
+        cc?: {
+          director?: { getScene?: () => unknown };
+          Camera?: { Prototype?: unknown };
+        };
+      };
+      const scene = w.cc?.director?.getScene?.();
+      if (!scene) return null;
+
+      type N = { name?: string; children?: N[]; getComponent?: (n: string) => unknown };
+      let board: N | null = null;
+      let cam: { worldToScreen?: (p: unknown) => { x: number; y: number } } | null = null;
+
+      const walk = (n: N): void => {
+        if (n?.name === 'Board') board = n;
+        if (!cam) {
+          const c = n.getComponent?.('cc.Camera') as
+            | { worldToScreen?: (p: unknown) => { x: number; y: number } }
+            | null;
+          if (c?.worldToScreen) cam = c;
+        }
+        for (const ch of n.children ?? []) walk(ch);
+      };
+      walk(scene as N);
+
+      if (!board || !cam?.worldToScreen) return null;
+
+      // 直接问引擎要屏幕坐标
+      const wp = (board as unknown as { worldPosition: { x: number; y: number; z: number } }).worldPosition;
+      const scr = cam.worldToScreen({ x: wp.x, y: wp.y, z: wp.z, clone: () => ({ x: wp.x, y: wp.y, z: wp.z }) });
+      return scr;
+    });
+
+    if (!center) throw new Error('无法换算棋盘中心');
+
+    // Cocos 屏幕坐标是左下原点 → 转左上
+    const cx = box.x + (center.x / box.width) * box.width;
+    const cy = box.y + ((box.height - center.y) / box.height) * box.height;
+
+    // 落子在宫 1 的中心格附近（左下方）
+    await page.mouse.click(cx - box.width * 0.05, cy + box.height * 0.12);
+
     await page.waitForTimeout(800);
 
     const after = await readState(page);

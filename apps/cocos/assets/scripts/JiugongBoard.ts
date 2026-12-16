@@ -72,6 +72,21 @@ export class JiugongBoard extends Component {
   /** 格子中心（节点本地坐标，用于命中测试） */
   private cellCenters: { board: BoardIndex; cell: CellIndex; x: number; y: number }[] = [];
 
+  /**
+   * 联机委托（可选）。
+   *
+   * 非 null 时：
+   *   - 点击不再本地 apply，转交给联机层提交，等服务器广播
+   *   - 状态由 `applyRemoteState()` 推入
+   *
+   * 为什么不在本地预演：服务器权威。本地先改会导致两端不一致
+   * （这是 Web 版已确立的约定，Cocos 版沿用同一套 OnlineClient）。
+   */
+  private netSubmit: ((action: Action) => boolean) | null = null;
+
+  /** 是否处于观战（观战时不可落子） */
+  private spectator = false;
+
   /** 原生 pointerdown 监听器（Cocos 事件系统收不到，改用 DOM） */
   private domHandler: ((ev: PointerEvent) => void) | null = null;
 
@@ -301,14 +316,42 @@ export class JiugongBoard extends Component {
     const nx = (ev.clientX - rect.left) / rect.width; // 0..1
     const ny = (ev.clientY - rect.top) / rect.height; // 0..1，左上为 0
 
-    // 设计分辨率下的棋盘矩形（棋盘居中，纵向略偏下）
+    /*
+     * 用 **Camera.worldToScreen()** 把棋盘中心换成屏幕像素坐标。
+     *
+     * 为什么不用 view.getVisibleSize() + worldPosition 手算：
+     *   实测 boardWorld.y 是 Canvas 本地坐标（-30），
+     *   而 visibleSize 是设计分辨率（720 高），两者直接混算会得到
+     *   y=750 这种超出画布的点 —— 点击必然落空。
+     *
+     * Camera.worldToScreen 是引擎提供的正确换算，一步到位。
+     */
     const vs = view.getVisibleSize();
     const boardPx = LAYOUT.boardSize;
-    const boardLeftPx = (vs.width - boardPx) / 2;
-    const boardTopPx = (vs.height - boardPx) / 2 + 30; // 与 node.setPosition(0,-30) 对应
 
-    const xInBoard = nx * vs.width - boardLeftPx;
-    const yInBoard = ny * vs.height - boardTopPx; // 从棋盘顶部往下
+    const cam = this.findCamera();
+    if (!cam) {
+      // 拿不到相机就没法换算，保守返回
+      return;
+    }
+
+    // 棋盘中心（世界坐标）→ 屏幕像素
+    const centerScreen = cam.worldToScreen(this.node.worldPosition.clone());
+
+    // 屏幕坐标是左下原点（Cocos 约定），转成左上原点
+    const centerX = centerScreen.x;
+    const centerY = vs.height - centerScreen.y;
+
+    // 换算成 CSS 像素（画布可能被缩放显示）
+    const scaleX = vs.width / canvasEl.width;
+    const scaleY = vs.height / canvasEl.height;
+
+    const clickX = (ev.clientX - rect.left) * (canvasEl.width / rect.width) * scaleX;
+    const clickY = (ev.clientY - rect.top) * (canvasEl.height / rect.height) * scaleY;
+
+    const xInBoard = clickX - (centerX - boardPx / 2);
+    const yInBoard = clickY - (centerY - boardPx / 2);
+
 
     if (xInBoard < 0 || xInBoard > boardPx || yInBoard < 0 || yInBoard > boardPx) {
       return;
@@ -346,6 +389,9 @@ export class JiugongBoard extends Component {
     const cellRowFromBottom = 2 - cellRowFromTop;
     const cellNum = (cellRowFromBottom * 3 + cellCol + 1) as CellIndex;
 
+    // 观战时点击无效
+    if (this.spectator) return;
+
     if (awaitingDesignation(this.state)) {
       this.submit({
         type: 'designate',
@@ -356,6 +402,26 @@ export class JiugongBoard extends Component {
     }
 
     this.submit({ type: 'drop', board: boardNum, cell: cellNum });
+  }
+
+  /** 找当前渲染相机（Canvas 下的 Camera 组件） */
+  private findCamera(): { worldToScreen: (p: Vec3) => { x: number; y: number } } | null {
+    const scene = director.getScene();
+    if (!scene) return null;
+
+    type N = { name?: string; children?: N[]; getComponent?: (n: string) => unknown };
+    let cam: unknown = null;
+    const walk = (n: N): void => {
+      if (cam) return;
+      const c = n.getComponent?.('cc.Camera');
+      if (c) {
+        cam = c;
+        return;
+      }
+      for (const ch of n.children ?? []) walk(ch);
+    };
+    walk(scene as N);
+    return cam as { worldToScreen: (p: Vec3) => { x: number; y: number } } | null;
   }
 
   /** 最近的格子中心 */
@@ -376,8 +442,22 @@ export class JiugongBoard extends Component {
     return { board: best.board, cell: best.cell };
   }
 
-  /** 提交动作（非法则静默忽略） */
+  /**
+   * 提交动作。
+   *
+   * - **联机模式**：转交给联机层，本地不改状态（等服务器广播）
+   * - **单机模式**：直接调内核 applyAction
+   */
   private submit(action: Action): void {
+    /*
+     * 联机委托返回 true 表示「已交给服务器」，本地不再执行。
+     * 返回 false 说明**没连上 / 在观战** —— 此时要回退到本地执行，
+     * 否则单机模式下点击会完全失效（踩过：GameRoot 装了委托但没连服务器）。
+     */
+    if (this.netSubmit && this.netSubmit(action)) {
+      return;
+    }
+
     try {
       const result = applyAction(this.state, action);
       this.state = result.state;
@@ -386,6 +466,39 @@ export class JiugongBoard extends Component {
     } catch {
       /* 内核拒绝，界面不变 */
     }
+  }
+
+  /* ---------------- 联机接入 ---------------- */
+
+  /**
+   * 启用联机。
+   *
+   * @param submit 把动作交给 OnlineClient 的函数；返回 false 表示被本地拒绝（如观战）
+   */
+  enableOnline(submit: (action: Action) => boolean): void {
+    this.netSubmit = submit;
+  }
+
+  /** 关闭联机，回到单机模式 */
+  disableOnline(): void {
+    this.netSubmit = null;
+    this.spectator = false;
+  }
+
+  /** 设置观战状态（观战时点击无效） */
+  setSpectator(on: boolean): void {
+    this.spectator = on;
+  }
+
+  /**
+   * 推入服务器下发的状态。
+   *
+   * ⚠️ 不做任何规则校验 —— 客户端复算校验由 OnlineClient 完成，
+   * 到这里的状态已经是「自己复算过、与服务器快照一致」的。
+   */
+  applyRemoteState(state: GameState): void {
+    this.state = state;
+    this.render();
   }
 
   /** 渲染当前状态 */
