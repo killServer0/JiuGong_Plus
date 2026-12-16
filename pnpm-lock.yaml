@@ -10,6 +10,12 @@ importers:
 
   apps/cocos:
     devDependencies:
+      '@jiugong/rules-core':
+        specifier: workspace:*
+        version: link:../../packages/rules-core
+      '@jiugong/server':
+        specifier: workspace:*
+        version: link:../../packages/server
       '@playwright/test':
         specifier: ^1.56.0
         version: 1.65.2

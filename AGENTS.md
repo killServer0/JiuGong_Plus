@@ -58,6 +58,12 @@
 | `apps/cocos/package.json` 的 name 不能含 `/` | Cocos 直接写进 Gradle 的 rootProject.name |
 | Node 调 gradlew 要 `shell: true` 且不包 `cmd /c` | 否则拿不到退出码（status=null） |
 | Android 应用名改源模板的 strings.xml | `build/` 里的是生成物，每次覆盖 |
+| Cocos UI 节点必须挂在 **Canvas** 下，不能挂 Scene 根 | Canvas 是 Scene 的子节点，挂 Scene 的节点不在渲染树里（节点树一切正常但屏幕上什么都没有）。`apps/cocos/tests/ui.spec.ts` 量像素 |
+| Cocos 子组件不得在 build 里 `setPosition` 覆盖父组件定的位置 | 面板/棋盘的位置归 `GameRoot` 管，组件只在自己坐标系画内容 |
+| Cocos 布局用「缩放后尺寸」算绝对坐标，不要用固定比例 | 比例不随缩放变，实测导致 `Board` 底部越界 92px、`NetPanel` 顶部越界 15px |
+| Cocos 棋盘尺寸只有一个来源（`boardSizePx` 字段） | `render` / `handlePointer` / `hitTest` 都读它，曾经多处读 `LAYOUT.boardSize` 常量导致格线错位 |
+| Cocos UI 必须用像素验收，不能只查节点 | `apps/cocos/tests/ui.spec.ts`：数按钮蓝色像素、量包围盒、真实鼠标点击。节点存在 ≠ 渲染出来 |
+| Cocos 纹理用 Canvas2D 生成，不要手工拼 `Uint8Array` | 手拼在 WebGL2 下抛 `texSubImage2D` 且整屏黑 |
 | 测试全绿不等于测试有效 | `packages/rules-core/tests/mutation.test.ts`（8 变异）+ `apps/web/tests/e2e/effectiveness.spec.ts`（4 注入） |
 | 两份实现必须独立 | `packages/rules-core/tests/python_oracle.py` 不 import 仓库里的 Python 版 |
 | 改了内核必须同步跨语言差分 | `pnpm test:diff`（TS vs Python 逐手比对） |

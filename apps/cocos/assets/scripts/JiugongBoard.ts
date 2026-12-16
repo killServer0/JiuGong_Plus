@@ -28,6 +28,7 @@ const { ccclass } = _decorator;
  */
 
 const LAYOUT = {
+  /** 棋盘边长上限（实际按视口高度动态算，见 buildLayout） */
   boardSize: 620,
   boardGap: 14,
   cellGap: 3,
@@ -89,6 +90,15 @@ export class JiugongBoard extends Component {
   /** 是否处于观战（观战时不可落子） */
   private spectator = false;
 
+  /**
+   * 本局实际使用的棋盘边长。
+   *
+   * buildLayout 里按视口算出来存这里，render / handlePointer / hitTest
+   * 都必须读它 —— 曾经多处直接读 LAYOUT.boardSize 常量，
+   * 改成动态尺寸后渲染与命中判定会打架。
+   */
+  private boardSizePx = LAYOUT.boardSize;
+
   /* ---------------- AI 对手 ---------------- */
 
   /** AI 执哪一方（0 = 关闭 AI，单机双人） */
@@ -145,14 +155,30 @@ export class JiugongBoard extends Component {
       }
     }
 
-    // 没有 Canvas 就建一个
+    /*
+     * 没有 Canvas 就建一个。
+     *
+     * ⚠️ Canvas 的 UITransform 尺寸必须等于**实际可视区**，
+     * 不能用固定的设计分辨率。
+     *
+     * 踩过的坑：这里曾写死 750×1334（设计尺寸），而实际屏幕是
+     * 1280×720。Camera.orthoHeight 也按 1334/2 算，结果画面被
+     * 按 750×1000 裁剪，屏幕上只剩中间一条竖条 —— 联机面板
+     * （在可视区上方）完全看不见，像素扫描证实内容只在 x 417..862。
+     */
+    const vs = view.getVisibleSize();
+
     if (!canvasNode) {
       canvasNode = new Node('Canvas');
       canvasNode.parent = scene;
       canvasNode.layer = 33554432; // UI_2D
       const ui = canvasNode.addComponent(UITransform);
-      ui.setContentSize(LAYOUT.designWidth, LAYOUT.designHeight);
+      ui.setContentSize(vs.width, vs.height);
       canvasNode.addComponent(Canvas);
+    } else {
+      // 已存在也要校正尺寸（场景里可能有旧的设计尺寸）
+      const ui = canvasNode.getComponent(UITransform);
+      if (ui) ui.setContentSize(vs.width, vs.height);
     }
 
     // 确保 Canvas 下有 Camera
@@ -171,7 +197,7 @@ export class JiugongBoard extends Component {
       camNode.setPosition(0, 0, 1000);
       const cam = camNode.addComponent(Camera);
       cam.projection = Camera.ProjectionType.ORTHO;
-      cam.orthoHeight = LAYOUT.designHeight / 2;
+      cam.orthoHeight = vs.height / 2;
       cam.near = 0;
       cam.far = 2000;
       cam.clearFlags = Camera.ClearFlag.SOLID_COLOR;
@@ -180,7 +206,7 @@ export class JiugongBoard extends Component {
     } else {
       const cam = camNode.getComponent(Camera)!;
       cam.clearColor = new Color(244, 241, 234, 255);
-      cam.orthoHeight = LAYOUT.designHeight / 2;
+      cam.orthoHeight = vs.height / 2;
     }
 
     // 把本节点挂到 Canvas 下（若还没挂）
@@ -188,21 +214,60 @@ export class JiugongBoard extends Component {
       this.node.parent = canvasNode;
       this.node.layer = 33554432;
     }
-    // 本节点的 UITransform 必须存在才能接收触摸
-    if (!this.node.getComponent(UITransform)) {
-      const ui = this.node.addComponent(UITransform);
-      ui.setContentSize(LAYOUT.boardSize + LAYOUT.padding * 2, LAYOUT.boardSize + 220);
-    }
+    /*
+     * 本节点的 UITransform：覆盖「状态条 + 棋盘 + 提示」的完整纵向范围。
+     *
+     * ⚠️ 锚点必须是中心 (0.5, 0.5)，否则子节点会整体偏移 ——
+     * 实测锚点默认值不同会导致棋盘往右偏。
+     */
+    const selfUi = this.node.getComponent(UITransform) ?? this.node.addComponent(UITransform);
+    selfUi.setAnchorPoint(0.5, 0.5);
+    /*
+     * 高度 = 棋盘 + 上方状态条（50）+ 下方提示（40）+ 余量。
+     *
+     * ⚠️ 必须用 boardSizePx 而不是常量，且不能凭感觉写 220 ——
+     * 之前写 boardSizePx + 220，而棋盘实际只有约 490，导致节点包围盒
+     * 比可见内容高出一大截，与面板的「不重叠」判定误报重叠。
+     */
+    selfUi.setContentSize(this.boardSizePx + LAYOUT.padding * 2, this.boardSizePx + 110);
   }
 
   /** 构建棋盘视觉结构（只做一次） */
   private buildLayout(): void {
-    const { boardSize, boardGap, padding, designHeight } = LAYOUT;
+    /*
+     * 棋盘尺寸按视口高度动态算。
+     *
+     * ⚠️ 不能写死 620。桌面浏览器可视区只有 720 高，
+     * 而 620 棋盘 + 上方状态条 + 下方提示 ≈ 820 —— 底部会被切掉。
+     *
+     * 取视口高度的 68%，留出状态条与提示的位置。
+     */
+    /*
+     * 棋盘用固定上限 620，**不再按视口算**。
+     *
+     * 原因：GameRoot 已经对整棵子树做了 contentScale 缩放，
+     * 这里再按视口算一次就是「双重缩放」—— 结果棋盘过小、
+     * 而棋盘节点的 UITransform 仍是按大尺寸建的，底部越界。
+     *
+     * 缩放的责任只在 GameRoot 一处。
+     */
+    const boardSize = LAYOUT.boardSize;
+    this.boardSizePx = boardSize;
+
+    const { boardGap, padding } = LAYOUT;
     const inner = boardSize - padding * 2;
     const subSize = (inner - boardGap * 2) / 3;
 
-    // 把棋盘整体往上移一点，给状态条留位置
-    this.node.setPosition(0, -30, 0);
+    /*
+     * ⚠️ 不要在这里 setPosition！
+     *
+     * 曾经写过 `this.node.setPosition(0, -30, 0)`，把 GameRoot 用比例算出的
+     * 棋盘位置覆盖成固定 -30 —— 布局参数完全失效。
+     *
+     * 这是与 NetPanel 一模一样的错：
+     * 「子组件在 build 里擅自重置父组件决定的位置」。
+     * 位置归 GameRoot 管，组件只负责在自身坐标系里画内容。
+     */
 
     // 背景板
     const bgNode = new Node('Bg');
@@ -343,7 +408,7 @@ export class JiugongBoard extends Component {
      * Camera.worldToScreen 是引擎提供的正确换算，一步到位。
      */
     const vs = view.getVisibleSize();
-    const boardPx = LAYOUT.boardSize;
+    const boardPx = this.boardSizePx;
 
     const cam = this.findCamera();
     if (!cam) {
@@ -452,7 +517,7 @@ export class JiugongBoard extends Component {
       }
     }
     if (!best) return null;
-    const cellPx = LAYOUT.boardSize / 9;
+    const cellPx = this.boardSizePx / 9;
     // 容差放宽到 1.5 倍格宽，先保证能命中
     if (bestDist > (cellPx * 1.5) ** 2) return null;
     return { board: best.board, cell: best.cell };
@@ -591,7 +656,14 @@ export class JiugongBoard extends Component {
 
   /** 渲染当前状态 */
   private render(): void {
-    const { boardSize, boardGap, padding } = LAYOUT;
+    /*
+     * ⚠️ 必须用 this.boardSizePx，不能用 LAYOUT.boardSize 常量。
+     *
+     * 踩过的坑：buildLayout 已按视口动态算棋盘尺寸，但 render 还读常量 620，
+     * 两者不一致 → 宫的边框与内部格线错位（截图上看得到线不在框上）。
+     */
+    const boardSize = this.boardSizePx;
+    const { boardGap, padding } = LAYOUT;
     const inner = boardSize - padding * 2;
     const subSize = (inner - boardGap * 2) / 3;
     const cellSize = (subSize - LAYOUT.cellGap * 2) / 3;
