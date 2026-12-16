@@ -48,6 +48,46 @@ export type RoomRole = 'seat1' | 'seat2' | 'spectator';
  * 客户端 → 服务器
  * ------------------------------------------------------------------ */
 
+/**
+ * 房间阶段。
+ *
+ * 从 YGOMobile 借来的流程：
+ *   waiting  等人进房 → 各自准备
+ *   rps      猜拳定先后手
+ *   playing  正式下棋
+ *
+ * ⚠️ 三个阶段都**只广播快照**，客户端不本地推进阶段 ——
+ * 与对局状态一样，服务器权威。
+ */
+export type RoomPhase = 'waiting' | 'rps' | 'playing';
+
+/** 猜拳手势 */
+export type RpsHand = 'rock' | 'scissors' | 'paper';
+
+/** 猜拳结果 */
+export interface RpsResult {
+  /** 双方出的什么（可能一方还没出，此时为 null） */
+  readonly seat1: RpsHand | null;
+  readonly seat2: RpsHand | null;
+  /** 上一轮谁赢了（1 / 2）；平局或未分出时 null */
+  readonly winner: Player | null;
+  /** 是否平局 */
+  readonly draw: boolean;
+}
+
+/** 房间流程的完整快照（随 `seats` 消息一起下发） */
+export interface RoomStage {
+  readonly phase: RoomPhase;
+  /** 房主 = 最先进入房间的人（可能是观战者） */
+  readonly hostId: PlayerId | null;
+  readonly seat1Ready: boolean;
+  readonly seat2Ready: boolean;
+  /** 猜拳状态 */
+  readonly rps: RpsResult;
+  /** 猜拳赢家选了哪边（选定后才进入 playing） */
+  readonly firstPlayer: Player | null;
+}
+
 export type ClientMessage =
   | {
       readonly type: 'join';
@@ -93,7 +133,66 @@ export type ClientMessage =
     }
   | { readonly type: 'action'; readonly roomId: RoomId; readonly seq: number; readonly action: Action }
   | { readonly type: 'resync'; readonly roomId: RoomId; readonly sinceSeq: number }
-  | { readonly type: 'leave'; readonly roomId: RoomId };
+  | { readonly type: 'leave'; readonly roomId: RoomId }
+  /*
+   * ---------------- YGOMobile 式房间流程 ----------------
+   *
+   * 房间有三个阶段（见 RoomPhase）：
+   *   waiting  → 等人进房、各自点「准备」
+   *   rps      → 猜拳定先后手
+   *   playing  → 正式下棋
+   *
+   * 只有 playing 阶段接受 `action`；其余阶段提交动作会被拒。
+   */
+  | {
+      /**
+       * 准备 / 取消准备。
+       *
+       * YGOMobile 的规则：**两位棋手都准备后**房主才能点开始。
+       * 观战者不参与准备（他们不上桌）。
+       */
+      readonly type: 'ready';
+      readonly roomId: RoomId;
+      readonly playerId: PlayerId;
+      readonly ready: boolean;
+    }
+  | {
+      /**
+       * 房主开始游戏。
+       *
+       * 房主 = **最先进入房间的人**（可能是观战者，与 YGOMobile 一致）。
+       * 服务器会校验：
+       *   - 请求者确实是房主
+       *   - 房间里有两个棋手
+       *   - 两位棋手都已准备
+       */
+      readonly type: 'start-game';
+      readonly roomId: RoomId;
+      readonly playerId: PlayerId;
+    }
+  | {
+      /**
+       * 猜拳出拳（石头 / 剪刀 / 布）。
+       *
+       * 双方都出拳后由服务器判定胜负；平局则自动重来一轮。
+       */
+      readonly type: 'rps';
+      readonly roomId: RoomId;
+      readonly playerId: PlayerId;
+      readonly hand: RpsHand;
+    }
+  | {
+      /**
+       * 猜拳赢家选先后手。
+       *
+       * 只有猜拳赢家能发，且只在 `rps` 阶段有效。
+       */
+      readonly type: 'choose-side';
+      readonly roomId: RoomId;
+      readonly playerId: PlayerId;
+      /** `'first'` = 我先手；`'second'` = 我后手 */
+      readonly side: 'first' | 'second';
+    };
 
 /* ------------------------------------------------------------------ *
  * 服务器 → 客户端
@@ -193,6 +292,12 @@ export type ServerMessage =
       readonly seat2Name?: string | null;
       readonly spectators: readonly PlayerId[];
       readonly spectatorNames?: readonly string[];
+      /**
+       * 房间流程快照（阶段 / 房主 / 准备状态 / 猜拳）。
+       *
+       * 可选：老客户端不读它也能工作，只是看不到准备与猜拳界面。
+       */
+      readonly stage?: RoomStage;
     }
   | {
       readonly type: 'spectators';
@@ -310,6 +415,32 @@ export function isClientMessage(v: unknown): v is ClientMessage {
       return typeof v['roomId'] === 'string' && typeof v['sinceSeq'] === 'number';
     case 'leave':
       return typeof v['roomId'] === 'string';
+    /*
+     * YGOMobile 式房间流程的四条消息。
+     *
+     * ⚠️ 这个函数是**白名单**：不认识的 type 直接 false，
+     * 导致消息被 decodeClient 判为非法、服务端静默丢弃。
+     * 新增消息类型必须在这里同步加一份校验 ——
+     * 否则会出现「前端发了、服务端没收到、也不报错」的诡异情况。
+     */
+    case 'ready':
+      return (
+        typeof v['roomId'] === 'string' &&
+        typeof v['playerId'] === 'string' &&
+        typeof v['ready'] === 'boolean'
+      );
+    case 'start-game':
+      return typeof v['roomId'] === 'string' && typeof v['playerId'] === 'string';
+    case 'rps': {
+      if (typeof v['roomId'] !== 'string' || typeof v['playerId'] !== 'string') return false;
+      const h = v['hand'];
+      return h === 'rock' || h === 'scissors' || h === 'paper';
+    }
+    case 'choose-side': {
+      if (typeof v['roomId'] !== 'string' || typeof v['playerId'] !== 'string') return false;
+      const s = v['side'];
+      return s === 'first' || s === 'second';
+    }
     default:
       return false;
   }

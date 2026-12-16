@@ -20,6 +20,7 @@ import {
   type RoomId,
   type RoomRole,
   type ServerMessage,
+  type RoomStage,
 } from '@jiugong/protocol';
 import { createInitialState } from '@jiugong/rules-core';
 import type { Action, GameState, Player } from '@jiugong/rules-core';
@@ -59,6 +60,13 @@ export interface ClientCallbacks {
   onAction?: (action: RecordedAction) => void;
   /** 复算与服务器不一致 */
   onDiverged?: (detail: string) => void;
+  /**
+   * 房间流程变化（阶段 / 房主 / 准备 / 猜拳）。
+   *
+   * 与 `onState` 分开：`onState` 只管棋局，这个是「房间本身」的状态。
+   * 棋局没开始时 onState 不会触发，但房间流程一直在变。
+   */
+  onStage?: (stage: RoomStage) => void;
 }
 
 /** 联机客户端 */
@@ -98,6 +106,9 @@ export class OnlineClient {
   private seat2: PlayerId | null = null;
   /** 观战者显示名（与 critics 同序） */
   private spectatorNames: readonly string[] = [];
+
+  /** 房间流程快照（服务器下发） */
+  private stage: RoomStage | null = null;
 
   /** 重连退避上限（毫秒） */
   private static readonly MAX_BACKOFF = 15_000;
@@ -303,6 +314,50 @@ export class OnlineClient {
    * ⚠️ socket 可能还在 CONNECTING（刚重连就点）—— 此时直接 send 会丢消息。
    * 所以：**未 OPEN 时先入队，连接就绪后补发**。
    */
+  /** 当前房间流程（未收到过则为 null） */
+  getStage(): RoomStage | null {
+    return this.stage;
+  }
+
+  /** 准备 / 取消准备 */
+  setReady(ready: boolean): void {
+    this.send({
+      type: 'ready',
+      roomId: this.roomId,
+      playerId: this.playerId,
+      ready,
+    });
+  }
+
+  /** 房主开始游戏 */
+  startGame(): void {
+    this.send({
+      type: 'start-game',
+      roomId: this.roomId,
+      playerId: this.playerId,
+    });
+  }
+
+  /** 猜拳出拳 */
+  sendRps(hand: 'rock' | 'scissors' | 'paper'): void {
+    this.send({
+      type: 'rps',
+      roomId: this.roomId,
+      playerId: this.playerId,
+      hand,
+    });
+  }
+
+  /** 猜拳赢家选先后手 */
+  chooseSide(side: 'first' | 'second'): void {
+    this.send({
+      type: 'choose-side',
+      roomId: this.roomId,
+      playerId: this.playerId,
+      side,
+    });
+  }
+
   submit(action: Action): void {
     const seq = this.nextSeq;
     this.nextSeq++;
@@ -393,6 +448,10 @@ export class OnlineClient {
         this.spectatorNames = msg.spectatorNames ?? msg.spectators;
         this.cb.onSeats?.(msg.seat1, msg.seat2, msg.seat1Name ?? null, msg.seat2Name ?? null);
         this.cb.onSpectators?.(this.spectators, this.spectatorNames);
+        if (msg.stage) {
+          this.stage = msg.stage;
+          this.cb.onStage?.(msg.stage);
+        }
         break;
       }
 

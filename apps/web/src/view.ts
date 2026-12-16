@@ -1,3 +1,4 @@
+import type { RoomStage } from '@jiugong/protocol';
 /**
  * 九宫 Plus · Web 宿主 —— 视图层
  *
@@ -103,6 +104,16 @@ export class GameView {
   private seatEl: HTMLDivElement | null = null;
   /** 缓存的观战名册（供身份变化时重绘） */
   private cachedSpectators: readonly string[] = [];
+
+  /** 房间流程快照（null = 非联机或无 stage） */
+  private roomStage: RoomStage | null = null;
+
+  /** 当前阶段（供测试与调试读取） */
+  getPhase(): RoomStage['phase'] | null {
+    return this.roomStage?.phase ?? null;
+  }
+  /** 棋盘当前是否显示（避免重复设 class） */
+  private boardVisible = true;
 
   constructor(root: HTMLElement, private readonly cb: ViewCallbacks) {
     this.root = root;
@@ -305,6 +316,36 @@ export class GameView {
    * @param names 观战者显示名（与自己在不在里面无关，是完整名册）
    * @param selfIsSpectator 自己是否是观战者
    */
+  /**
+   * 更新房间流程状态。
+   *
+   * 只做一件事：**非 playing 阶段把棋盘藏起来**。
+   *
+   * 为什么藏：waiting / rps 阶段还没开始下棋，露一个空棋盘出来
+   * 会让人以为能落子。大厅覆盖在上方，棋局开始才切回棋盘。
+   *
+   * @param stage 服务器下发的流程快照
+   */
+  setRoomStage(stage: RoomStage | null): void {
+    this.roomStage = stage;
+
+    if (stage === null) {
+      // 没收到 stage（单人/人机）→ 棋盘始终可见
+      this.setBoardVisible(true);
+      return;
+    }
+
+    this.setBoardVisible(stage.phase === 'playing');
+  }
+
+  /** 棋盘可见性（含棋盘外的日志区，一起藏） */
+  private setBoardVisible(visible: boolean): void {
+    if (this.boardVisible === visible) return;
+    this.boardVisible = visible;
+    this.root.dataset['boardVisible'] = visible ? 'true' : 'false';
+    this.root.classList.toggle('is-board-hidden', !visible);
+  }
+
   setSpectators(names: readonly string[], selfIsSpectator: boolean): void {
     const count = names.length;
 
@@ -578,6 +619,13 @@ export interface GameOptions {
   readonly onRoleChange?: ((role: string, downgraded: boolean) => void) | undefined;
   /** 以观战者身份加入联机房间（不占座位、不能落子） */
   readonly spectator?: boolean | undefined;
+  /**
+   * 房间流程 / 座位 / 观战名册变化时通知外部。
+   *
+   * 大厅（lobby.ts）靠它重画 —— 准备状态、猜拳结果、房主身份
+   * 都从这条通路取，而不是各改各的 DOM。
+   */
+  readonly onLobbyChange?: (() => void) | undefined;
 }
 
 export class GameController {
@@ -601,6 +649,14 @@ export class GameController {
   /** 对局开始时间（用于存档元信息） */
   private startedAt = new Date().toISOString();
 
+  /* ---------- 房间流程相关（供大厅读取）---------- */
+
+  /** 房间流程快照（服务器下发，null 表示还没收到） */
+  private stage: RoomStage | null = null;
+  private seat1Name: string | null = null;
+  private seat2Name: string | null = null;
+  private spectatorNames: readonly string[] = [];
+
   constructor(root: HTMLElement, options?: Partial<GameOptions>) {
     this.options = {
       mode: options?.mode ?? 'pvp',
@@ -612,6 +668,13 @@ export class GameController {
       onStateChange: options?.onStateChange,
       onRoleChange: options?.onRoleChange,
       spectator: options?.spectator,
+      /*
+       * ⚠️ 新增 GameOptions 字段**必须**在这里补一行。
+       *
+       * 构造器是显式逐字段复制的，漏写就是「类型检查通过、运行时永远拿不到」。
+       * 本项目已经因为漏 onRoleChange 踩过一次，这次 onLobbyChange 又踩了一次。
+       */
+      onLobbyChange: options?.onLobbyChange,
     };
     this.view = new GameView(root, {
       onCellClick: (board, cell) => this.handleCellClick(board, cell),
@@ -718,6 +781,28 @@ export class GameController {
    * 想上桌但满座会被降级、坐着的人可以离桌、观战者可以上桌。
    * 只看入房意图的话，离桌后仍会被当成「不是观战」。
    */
+  /* ---------- 房间流程（供大厅读取）---------- */
+
+  /** 房间流程快照；非联机或未收到时为 null */
+  getStage(): RoomStage | null {
+    return this.stage;
+  }
+
+  /** 当前阶段（等待 / 猜拳 / 对局） */
+  getPhase(): RoomStage['phase'] | null {
+    return this.stage?.phase ?? null;
+  }
+
+  /** 座位显示名（null = 空座） */
+  getSeatNames(): { seat1: string | null; seat2: string | null } {
+    return { seat1: this.seat1Name, seat2: this.seat2Name };
+  }
+
+  /** 观战者显示名 */
+  getSpectatorNames(): readonly string[] {
+    return this.spectatorNames;
+  }
+
   isSpectating(): boolean {
     if (this.options.mode !== 'online') return false;
     const role = this.online?.getRole();
@@ -832,10 +917,14 @@ export class GameController {
         this.view.setSelfRole(role);
         // 提示文案由外部（main.ts）决定 —— view.ts 不持有提示条
         this.options.onRoleChange?.(role, downgraded);
+        this.options.onLobbyChange?.();
       },
       onSeats: (s1, s2, n1, n2) => {
+        this.seat1Name = n1;
+        this.seat2Name = n2;
         this.view.setSeatLayout(s1, s2, n1, n2);
         this.options.onStateChange?.();
+        this.options.onLobbyChange?.();
       },
       onSpectators: (_spectators, names) => {
         // 观战条显示在状态条上方（不写进走子记录，避免刷屏）
@@ -847,7 +936,14 @@ export class GameController {
          * 意图仍是 play，观战条会被错误地渲染成「玩家视角」，
          * 「观战中 · 只读」徽章就不会出现。
          */
+        this.spectatorNames = names;
         this.view.setSpectators(names, this.isSpectating());
+        this.options.onLobbyChange?.();
+      },
+      onStage: (stage) => {
+        this.stage = stage;
+        this.view.setRoomStage(stage);
+        this.options.onLobbyChange?.();
       },
       onDiverged: (detail) => {
         this.view.addLog('error', '状态分歧：' + detail);

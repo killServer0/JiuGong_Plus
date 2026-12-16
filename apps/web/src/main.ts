@@ -3,10 +3,12 @@
  */
 
 import './style.css';
+import './lobby.css';
 import { GameController } from './view.js';
 import { ReplayPlayer } from './replay.js';
 import { ArchiveBrowser } from './archive.js';
 import { initPwa } from './pwa.js';
+import { RoomLobby } from './lobby.js';
 import { parseSave } from '@jiugong/rules-core';
 import type { Action } from '@jiugong/rules-core';
 import { DIFFICULTIES } from '@jiugong/ai';
@@ -231,6 +233,20 @@ archiveHost.className = 'jg-archive-host';
 archiveHost.style.display = 'none';
 app.append(archiveHost);
 
+/*
+ * ---------- 房间大厅（YGOMobile 式）----------
+ *
+ * 放在棋盘**之前**：联机时先进大厅，准备/猜拳完成才显示棋盘。
+ * 顺序很重要 —— append 顺序决定 DOM 位置，大厅在上更符合直觉。
+ */
+const lobbyHost = document.createElement('div');
+lobbyHost.className = 'jg-lobby-host';
+lobbyHost.style.display = 'none';
+app.insertBefore(lobbyHost, boardHost);
+
+/** 大厅实例（回调在下面接线，此时 controller 还没建） */
+let lobby: RoomLobby | null = null;
+
 const controller = new GameController(boardHost, {
   onStateChange: () => {
     syncUndoButton();
@@ -246,11 +262,69 @@ const controller = new GameController(boardHost, {
     }
     syncSeatButton();
   },
+  // 房间流程 / 座位 / 观战名册变化 → 重画大厅
+  onLobbyChange: () => syncLobby(),
 });
+
+/*
+ * ---------- 房间大厅接线 ----------
+ *
+ * 建在 controller 之后：回调里要调 controller.getOnlineClient()。
+ */
+lobby = new RoomLobby(lobbyHost, {
+  onReady: (ready) => controller.getOnlineClient()?.setReady(ready),
+  onStart: () => controller.getOnlineClient()?.startGame(),
+  onRps: (hand) => controller.getOnlineClient()?.sendRps(hand),
+  onChooseSide: (side) => controller.getOnlineClient()?.chooseSide(side),
+});
+
+/**
+ * 按当前状态刷新大厅与棋盘可见性。
+ *
+ * 三条规则：
+ *   1. 非联机模式 → 隐藏大厅，棋盘始终可见
+ *   2. 联机但没 stage（还没收到） → 隐藏大厅
+ *   3. 联机且 playing → 隐藏大厅，显示棋盘
+ */
+function syncLobby(): void {
+  const online = controller.getMode() === 'online';
+  const client = controller.getOnlineClient();
+  const stage = controller.getStage();
+
+  if (!online || !lobby) {
+    lobby?.setVisible(false);
+    return;
+  }
+
+  if (!stage) {
+    // 刚连上还没收到快照：先不显示大厅，避免闪一下空壳
+    lobby.setVisible(false);
+    return;
+  }
+
+  const names = controller.getSeatNames();
+
+  if (stage.phase === 'playing') {
+    lobby.setVisible(false);
+    return;
+  }
+
+  lobby.setVisible(true);
+  lobby.render({
+    stage,
+    role: client?.getRole() ?? 'spectator',
+    myId: readOptions().playerId,
+    seat1Name: names.seat1,
+    seat2Name: names.seat2,
+    spectatorNames: controller.getSpectatorNames(),
+    roomId: readOptions().roomId,
+  });
+}
 
 // 初始同步一次按钮状态（此时 controller 已就绪）
 syncUndoButton();
 syncSeatButton();
+syncLobby();
 
 /** 读控件值 */
 function readOptions() {
@@ -533,6 +607,13 @@ declare global {
       openArchive: () => void;
       closeArchive: () => void;
       setSpectator: (on: boolean) => void;
+      /* 房间流程（YGOMobile 式） */
+      getPhase: () => string | null;
+      getStage: () => unknown;
+      setReady: (v: boolean) => void;
+      startGame: () => void;
+      sendRps: (h: string) => void;
+      chooseSide: (s: string) => void;
     };
   }
 }
@@ -557,6 +638,12 @@ window.__jiugong = {
   openReplay: () => openCurrentGameReplay(),
   isSpectating: () => controller.isSpectating(),
   getRole: () => controller.getOnlineClient()?.getRole() ?? null,
+  getPhase: () => controller.getPhase(),
+  getStage: () => controller.getStage(),
+  setReady: (v: boolean) => controller.getOnlineClient()?.setReady(v),
+  startGame: () => controller.getOnlineClient()?.startGame(),
+  sendRps: (h: string) => controller.getOnlineClient()?.sendRps(h as never),
+  chooseSide: (s: string) => controller.getOnlineClient()?.chooseSide(s as never),
   hasFreeSeat: () => controller.getOnlineClient()?.hasFreeSeat() ?? false,
   sit: () => controller.getOnlineClient()?.sit(),
   stand: () => controller.getOnlineClient()?.stand(),

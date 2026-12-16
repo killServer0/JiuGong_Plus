@@ -1,0 +1,233 @@
+
+/* ================================================================
+ * 房间大厅（YGOMobile 式）
+ *
+ * 布局：
+ *   头部（房间号 + 房主徽章 + 阶段）
+ *   座位区（座位1 / 座位2 / 观战）
+ *   操作区（准备 / 开始，或猜拳手势）
+ * ================================================================ */
+
+.jg-lobby-host {
+  max-width: 720px;
+  margin: 0 auto 16px;
+}
+
+.jg-lobby {
+  padding: 18px 20px;
+  border: 1px solid var(--jg-line-soft);
+  border-radius: 12px;
+  background: var(--jg-surface);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 5%);
+}
+
+/* ---------- 头部 ---------- */
+
+.jg-lobby-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--jg-line-soft);
+}
+
+.jg-lobby-room {
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--jg-ink);
+}
+
+.jg-lobby-host {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--jg-forced);
+  color: var(--jg-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.jg-lobby-phase {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--jg-muted);
+}
+
+/* ---------- 座位区 ---------- */
+
+.jg-lobby-seats {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.jg-lobby-seat,
+.jg-lobby-spectators {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--jg-line-soft);
+  border-radius: 9px;
+  background: rgb(255 255 255 / 55%);
+}
+
+/* 自己所在的那一行用左边框标出来 */
+.jg-lobby-seat.is-me {
+  border-left: 4px solid var(--jg-select);
+  background: rgb(61 126 184 / 6%);
+}
+
+.jg-lobby-seat-label {
+  flex: none;
+  min-width: 52px;
+  font-size: 12px;
+  color: var(--jg-muted);
+}
+
+.jg-lobby-seat-name {
+  flex: 1;
+  font-size: 15px;
+  color: var(--jg-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jg-lobby-seat-state {
+  flex: none;
+  font-size: 13px;
+  color: var(--jg-muted);
+}
+
+.jg-lobby-seat-state.is-ready {
+  color: var(--jg-a);
+  font-weight: 600;
+}
+
+/* ---------- 操作区 ---------- */
+
+.jg-lobby-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.jg-lobby-btn {
+  min-height: 42px;
+  padding: 10px 22px;
+  border: 1px solid var(--jg-line-soft);
+  border-radius: 9px;
+  background: rgb(255 255 255 / 80%);
+  color: var(--jg-ink);
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.jg-lobby-btn:hover:not(:disabled) {
+  background: #fff;
+  border-color: var(--jg-line);
+}
+
+.jg-lobby-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.jg-lobby-btn.is-active {
+  border-color: var(--jg-a);
+  color: var(--jg-a);
+  font-weight: 600;
+}
+
+.jg-lobby-btn-primary {
+  border-color: var(--jg-select);
+  background: var(--jg-select);
+  color: #fff;
+  font-weight: 600;
+}
+
+.jg-lobby-btn-primary:hover:not(:disabled) {
+  background: #356ea3;
+  border-color: #356ea3;
+}
+
+.jg-lobby-btn-primary:disabled {
+  background: var(--jg-line-soft);
+  border-color: var(--jg-line-soft);
+  color: rgb(255 255 255 / 85%);
+}
+
+.jg-lobby-hint {
+  font-size: 13px;
+  color: var(--jg-muted);
+}
+
+/* ---------- 猜拳 ---------- */
+
+.jg-lobby-rps {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.jg-rps-tip {
+  font-size: 14px;
+  color: var(--jg-ink);
+}
+
+.jg-rps-result {
+  padding: 12px 14px;
+  border: 1px solid var(--jg-line-soft);
+  border-radius: 9px;
+  background: rgb(232 185 60 / 10%);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--jg-ink);
+  text-align: center;
+}
+
+.jg-rps-hands {
+  justify-content: center;
+}
+
+.jg-rps-hand {
+  min-width: 110px;
+  font-size: 17px;
+}
+
+/* ---------- 棋盘隐藏（waiting / rps 阶段） ---------- */
+
+.jg-host.is-board-hidden {
+  display: none;
+}
+
+/* ---------- 移动端 ---------- */
+
+@media (max-width: 560px) {
+  .jg-lobby {
+    padding: 14px 14px;
+  }
+
+  .jg-lobby-seat,
+  .jg-lobby-spectators {
+    padding: 9px 11px;
+    gap: 8px;
+  }
+
+  .jg-lobby-btn {
+    flex: 1 1 auto;
+    min-height: 44px;
+    padding: 10px 16px;
+    font-size: 15px;
+  }
+
+  .jg-rps-hand {
+    min-width: 92px;
+    font-size: 16px;
+  }
+}

@@ -14,6 +14,8 @@
 import { applyAction, createInitialState } from '@jiugong/rules-core';
 import type { Action, GameState, Player } from '@jiugong/rules-core';
 import type { PlayerId, RecordedAction, RoomId } from '@jiugong/protocol';
+import { createFlow, onLeave, onSeatChange } from './flow.js';
+import type { RoomFlow } from './flow.js';
 
 /** 房间里的一个座位 */
 export interface Seat {
@@ -43,6 +45,13 @@ export interface Room {
   state: GameState;
   /** 下一个动作的序号 */
   nextSeq: number;
+  /**
+   * 房间流程（YGOMobile 式：等人 → 准备 → 猜拳 → 对局）。
+   *
+   * 与 `state` 的关系：`state` 是**棋局**，`flow` 是**房间**。
+   * 两者独立 —— 棋局没开始时 state 停在初始局面，但 flow 可能在 rps 阶段。
+   */
+  readonly flow: RoomFlow;
 }
 
 /** 处理结果 */
@@ -60,6 +69,7 @@ export function createRoom(roomId: RoomId): Room {
     actions: [],
     state: createInitialState(),
     nextSeq: 0,
+    flow: createFlow(),
   };
 }
 
@@ -229,23 +239,34 @@ export function enterRoom(
     return { ok: true, role: current, seat: 0, downgraded: false };
   }
 
+  /*
+   * 新成员：**第一个进来的人当房主**。
+   *
+   * 房主可能是观战者 —— 这与 YGOMobile 一致：
+   * 谁先开的房谁说了算，不看他想不想上桌。
+   */
+  const isFirst = !hasMembers(room);
+
   // 新成员
   if (intent === 'play') {
     const seat = freeSeat(room);
     if (seat !== null) {
       if (seat === 1) room.seat1 = { playerId, name, online: true };
       else room.seat2 = { playerId, name, online: true };
+      if (isFirst) room.flow.hostId = playerId;
       return { ok: true, role: seat === 1 ? 'seat1' : 'seat2', seat, downgraded: false };
     }
     // 满座 → 降级观战
     const r = joinAsSpectator(room, playerId, name, maxSpectators);
     if (!r.ok) return { ok: false, reason: r.reason };
+    if (isFirst) room.flow.hostId = playerId;
     return { ok: true, role: 'spectator', seat: 0, downgraded: true };
   }
 
   // 只想看
   const r = joinAsSpectator(room, playerId, name, maxSpectators);
   if (!r.ok) return { ok: false, reason: r.reason };
+  if (isFirst) room.flow.hostId = playerId;
   return { ok: true, role: 'spectator', seat: 0, downgraded: false };
 }
 
@@ -279,6 +300,14 @@ export function sitDown(
   if (seat === 1) room.seat1 = { playerId, name, online: true };
   else room.seat2 = { playerId, name, online: true };
 
+  /*
+   * 座位变了 → 准备状态与猜拳结果作废。
+   *
+   * 为什么：新坐下的人默认没准备，而如果对局已经开始，
+   * 换人接手会让「谁先手」的约定失效（他可能不是猜拳赢家）。
+   */
+  onSeatChange(room.flow, seat);
+
   return { ok: true, role: seat === 1 ? 'seat1' : 'seat2', seat, downgraded: false };
 }
 
@@ -306,16 +335,35 @@ export function standUp(
   }
 
   const name = (current === 'seat1' ? room.seat1 : room.seat2)?.name ?? '';
+  const leftSeat: Player = current === 'seat1' ? 1 : 2;
+
   vacateSeat(room, playerId);
   room.spectators.set(playerId, { playerId, name, online: true });
+
+  /*
+   * 离桌 → 该座位准备状态清空；若在对局中，整局退回 waiting。
+   *
+   * 用 onSeatChange 而不是 onLeave：他还在房间里看，房主身份不该顺延。
+   */
+  onSeatChange(room.flow, leftSeat);
 
   return { ok: true, role: 'spectator', seat: 0, downgraded: false };
 }
 
 /** 彻底离开房间（座位与观战都移除） */
 export function leaveRoom(room: Room, playerId: PlayerId): void {
+  const leftSeat = seatOf(room, playerId);
+
   vacateSeat(room, playerId);
   room.spectators.delete(playerId);
+
+  // 剩下的成员（按座位优先、观战在后的顺序），用于房主顺延
+  const remaining: PlayerId[] = [];
+  if (room.seat1) remaining.push(room.seat1.playerId);
+  if (room.seat2) remaining.push(room.seat2.playerId);
+  for (const id of room.spectators.keys()) remaining.push(id);
+
+  onLeave(room.flow, playerId, leftSeat, remaining);
 }
 
 /** 房间里还有没有人 */

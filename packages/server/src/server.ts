@@ -20,6 +20,7 @@ import {
   type RoomId,
   type RoomInfo,
   type ServerMessage,
+  type RoomStage,
 } from '@jiugong/protocol';
 import type { Player } from '@jiugong/rules-core';
 import { RECORD_FORMAT_VERSION, RULES_VERSION } from '@jiugong/rules-core';
@@ -32,24 +33,8 @@ import {
   type RoomSnapshot,
   type RoomStore,
 } from './store.js';
-import {
-  actionsSince,
-  createRoom,
-  enterRoom,
-  hasOnlineMembers,
-  leaveSpectator,
-  roomSummary,
-  seatName,
-  setOnline,
-  sitDown,
-  spectatorIds,
-  spectatorNames,
-  standUp,
-  submitAction,
-  type EnterIntent,
-  type Role,
-  type Room,
-} from './room.js';
+import { actionsSince, createRoom, enterRoom, hasOnlineMembers, leaveSpectator, roomSummary, seatName, setOnline, sitDown, spectatorIds, spectatorNames, standUp, submitAction, type EnterIntent, type Role, type Room, seatOf } from './room.js';
+import { createFlow, setReady, startGame, submitHand, chooseSide, toStage } from './flow.js';
 
 /** 一个已连接的客户端 */
 interface Client {
@@ -87,6 +72,16 @@ export interface GameServerOptions {
    * 直连（无代理）时保持关闭 —— 该头可被伪造。
    */
   readonly trustProxy?: boolean | undefined;
+  /**
+   * 静态文件目录。
+   *
+   * 给了就由**同一个 HTTP 服务**提供前端页面（单端口部署）；
+   * 不给则只提供 /health 与 /archive 等 API。
+   *
+   * 单文件 exe 用的就是这条路：前端资源解到临时目录，
+   * 启动时把路径传进来，用户只需要访问一个地址。
+   */
+  readonly webDir?: string | undefined;
 }
 
 export class GameServer {
@@ -105,6 +100,8 @@ export class GameServer {
   private readonly maxConnPerIp: number;
   /** 是否信任反向代理的 X-Forwarded-For（默认否，防伪造） */
   private readonly trustProxy: boolean;
+  /** 静态文件目录（null = 不提供前端页面） */
+  private readonly webDir: string | null;
   /** 每 IP 当前连接数 */
   private readonly ipCount = new Map<string, number>();
   /** 心跳定时器 */
@@ -124,6 +121,7 @@ export class GameServer {
     this.idleRoomMs = options.idleRoomMs ?? 30 * 60_000; // 30 分钟
     this.maxConnPerIp = options.maxConnPerIp ?? 30;
     this.trustProxy = options.trustProxy ?? false;
+    this.webDir = options.webDir ?? null;
     this.httpServer = createServer((req, res) => {
       void this.handleHttp(req, res);
     });
@@ -142,6 +140,76 @@ export class GameServer {
    * 只读、无鉴权 —— 归档是公开战绩，不含任何隐私信息。
    * 但**不接受客户端指定文件路径**：roomId 一律走 store 的清洗逻辑。
    */
+  /**
+   * 提供静态文件。
+   *
+   * @returns 是否已经处理（false 表示找不到，交给 404）
+   *
+   * ## 安全要点
+   *
+   * **必须**校验解析后的路径仍在 webDir 内 —— 否则 `GET /../../etc/passwd`
+   * 就能读到任意文件（路径穿越）。这里用 resolve 后的前缀比对来挡。
+   */
+  private async serveStatic(pathname: string, res: ServerResponse): Promise<boolean> {
+    if (!this.webDir) return false;
+
+    const { join, resolve, extname, sep } = await import('node:path');
+    const { readFile, stat } = await import('node:fs/promises');
+
+    // 去掉查询串，根路径映射到 index.html
+    let rel = decodeURIComponent(pathname);
+    if (rel === '/' || rel === '') rel = '/index.html';
+
+    const target = resolve(join(this.webDir, rel));
+
+    /*
+     * 路径穿越防护：解析后的绝对路径必须以 webDir + 分隔符开头。
+     * 只比对字符串前缀不够 —— `/web-evil` 也会命中 `/web`。
+     */
+    const root = resolve(this.webDir);
+    if (target !== root && !target.startsWith(root + sep)) {
+      return false;
+    }
+
+    try {
+      const st = await stat(target);
+      if (!st.isFile()) return false;
+
+      const ext = extname(target).toLowerCase();
+      const mime =
+        {
+          '.html': 'text/html; charset=utf-8',
+          '.js': 'text/javascript; charset=utf-8',
+          '.mjs': 'text/javascript; charset=utf-8',
+          '.css': 'text/css; charset=utf-8',
+          '.json': 'application/json; charset=utf-8',
+          '.webmanifest': 'application/manifest+json; charset=utf-8',
+          '.png': 'image/png',
+          '.jpg': 'image/jpeg',
+          '.jpeg': 'image/jpeg',
+          '.svg': 'image/svg+xml',
+          '.ico': 'image/x-icon',
+          '.wasm': 'application/wasm',
+          '.woff2': 'font/woff2',
+        }[ext] ?? 'application/octet-stream';
+
+      const body = await readFile(target);
+      res.writeHead(200, {
+        'content-type': mime,
+        'content-length': String(body.byteLength),
+        /*
+         * index.html 不缓存（否则前端更新后用户还看到旧页面）；
+         * 带 hash 的 assets 可以长缓存。
+         */
+        'cache-control': rel === '/index.html' ? 'no-cache' : 'public, max-age=86400',
+      });
+      res.end(body);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   private async handleHttp(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '/', 'http://localhost');
 
@@ -226,7 +294,10 @@ export class GameServer {
       // 单场归档（完整存档，可直接导入客户端回放）
       if (url.pathname.startsWith('/archive/')) {
         if (!this.store) {
-          json(404, { ok: false, reason: '服务端未启用持久化' });
+          json(404, {
+            ok: false,
+            reason: '未启用持久化，无法读取归档',
+          });
           return;
         }
 
@@ -290,6 +361,25 @@ export class GameServer {
         return;
       }
 
+      /*
+       * 静态文件。
+       *
+       * 放在所有 API 分支之后、404 兜底之前 ——
+       * 这样 /health、/archive 优先匹配，其余路径交给前端。
+       * 配了 webDir 才有（单文件 exe 用这条）。
+       */
+      if (this.webDir && (req.method === 'GET' || req.method === 'HEAD')) {
+        const served = await this.serveStatic(url.pathname, res);
+        if (served) return;
+      }
+
+      /*
+       * 兜底 404。
+       *
+       * ⚠️ 必须在**静态服务之后**：早于它会让所有页面请求拿到 404；
+       * 完全不给又会让未匹配的路径**永不响应**（客户端挂到超时）。
+       * 两者都踩过。
+       */
       json(404, { ok: false, reason: '未知路径' });
     } catch (e: unknown) {
       json(500, { ok: false, reason: e instanceof Error ? e.message : String(e) });
@@ -301,12 +391,25 @@ export class GameServer {
    *
    * 启动前先从存储恢复房间 —— 这样客户端一连上来就能拿回进行中的对局。
    */
-  async listen(): Promise<void> {
+  /**
+   * 开始监听。
+   *
+   * @returns **实际**监听的端口。
+   *
+   * 为什么要返回：构造时传 0 表示「让系统挑一个空闲端口」，
+   * 调用方拿不到实际端口就没法告诉用户该连哪个。
+   * 单文件 exe 依赖这个返回值。
+   */
+  async listen(): Promise<number> {
     await this.restore();
     this.startTimers();
 
     return new Promise((resolve) => {
-      this.httpServer.listen(this.port, () => resolve());
+      this.httpServer.listen(this.port, () => {
+        const addr = this.httpServer.address();
+        const actual = typeof addr === 'object' && addr !== null ? addr.port : this.port;
+        resolve(actual);
+      });
     });
   }
 
@@ -376,6 +479,14 @@ export class GameServer {
           actions: snap.actions.map((action, i) => ({ seq: i, action, by: 1 as Player })),
           state,
           nextSeq: snap.actions.length,
+          /*
+           * 恢复的房间直接是「对局进行中」。
+           *
+           * 理由：能进持久化的都是已经开打的局（waiting 阶段没有动作可存）。
+           * 猜拳与选边早已完成，firstPlayer 从 seat1 推断即可 ——
+           * 这里取 1 作为保守默认，真实先手由动作流本身决定（动作的 by 字段）。
+           */
+          flow: { ...createFlow(), phase: 'playing' as const },
         };
 
         this.rooms.set(room.roomId, room);
@@ -554,7 +665,12 @@ export class GameServer {
    *
    * 比只管观战者更重要：客户端要靠座位信息判断「现在能不能上桌」。
    */
-  private broadcastSeats(room: Room): void {
+  /**
+   * 广播座位 + 房间流程快照。
+   *
+   * @param stageOverride 覆盖 stage（用于猜拳隐藏对方手势）
+   */
+  private broadcastSeats(room: Room, stageOverride?: RoomStage): void {
     this.broadcast(room, {
       type: 'seats',
       roomId: room.roomId,
@@ -564,7 +680,36 @@ export class GameServer {
       seat2Name: seatName(room, 2),
       spectators: spectatorIds(room),
       spectatorNames: spectatorNames(room),
+      stage: stageOverride ?? toStage(room.flow),
     });
+  }
+
+  /**
+   * 猜拳时隐藏「对方已出、我还没出」的手势。
+   *
+   * 为什么需要：如果先出拳的人的手势立刻广播出去，
+   * 后出的人就能针对性出拳 —— 猜拳变成后手必胜。
+   *
+   * 规则：
+   *   - 双方都还没出 / 都出了 / 已有胜负 → 用真实值
+   *   - 只有一方出了 → 把已出的那方抹成 null
+   */
+  private maskRps(room: Room): RoomStage {
+    const flow = room.flow;
+    const stage = toStage(flow);
+
+    const onlyOne = (flow.seat1Hand === null) !== (flow.seat2Hand === null);
+    if (!onlyOne) return stage;
+
+    return {
+      ...stage,
+      rps: {
+        seat1: null,
+        seat2: null,
+        winner: null,
+        draw: false,
+      },
+    };
   }
 
   /** 构造 RoomInfo（downgraded 由调用方给出） */
@@ -792,6 +937,95 @@ export class GameServer {
           snapshot: room.state,
         });
         existing.lastSeq = room.nextSeq - 1;
+        return existing;
+      }
+
+      /*
+       * ---------------- YGOMobile 式房间流程 ----------------
+       *
+       * 四条消息都遵循同一套模式：
+       *   1. 校验已入房、房间存在
+       *   2. 调 flow.ts 的纯函数判定
+       *   3. 失败 → 发 error（不改变房间状态）
+       *   4. 成功 → 广播 seats（带 stage 快照）
+       *
+       * ⚠️ 广播而不是只回给请求者：准备状态、猜拳结果都是**所有人可见**的，
+       * 观战者也要看到「谁准备好了」。
+       */
+      case 'ready': {
+        if (!existing) throw new Error('尚未加入房间');
+        const room = this.rooms.get(existing.roomId);
+        if (!room) throw new Error('房间不存在');
+
+        const seat = seatOf(room, existing.playerId);
+        const r = setReady(room.flow, seat, msg.ready);
+        if (!r.ok) {
+          this.send(existing, { type: 'error', message: r.reason });
+          return existing;
+        }
+
+        this.touchRoom(room);
+        this.broadcastSeats(room);
+        this.persistRoom(room);
+        return existing;
+      }
+
+      case 'start-game': {
+        if (!existing) throw new Error('尚未加入房间');
+        const room = this.rooms.get(existing.roomId);
+        if (!room) throw new Error('房间不存在');
+
+        const hasTwo = room.seat1 !== null && room.seat2 !== null;
+        const r = startGame(room.flow, existing.playerId, hasTwo);
+        if (!r.ok) {
+          this.send(existing, { type: 'error', message: r.reason });
+          return existing;
+        }
+
+        this.touchRoom(room);
+        this.broadcastSeats(room);
+        this.persistRoom(room);
+        return existing;
+      }
+
+      case 'rps': {
+        if (!existing) throw new Error('尚未加入房间');
+        const room = this.rooms.get(existing.roomId);
+        if (!room) throw new Error('房间不存在');
+
+        const seat = seatOf(room, existing.playerId);
+        const r = submitHand(room.flow, seat, msg.hand);
+        if (!r.ok) {
+          this.send(existing, { type: 'error', message: r.reason });
+          return existing;
+        }
+
+        this.touchRoom(room);
+        /*
+         * 猜拳出拳本身不该暴露给对手（否则后出的人占便宜）。
+         *
+         * 做法：广播时把**只有一方出拳**的具体手势抹掉，
+         * 双方都出齐（或已分出胜负）才给真实值。
+         */
+        this.broadcastSeats(room, this.maskRps(room));
+        return existing;
+      }
+
+      case 'choose-side': {
+        if (!existing) throw new Error('尚未加入房间');
+        const room = this.rooms.get(existing.roomId);
+        if (!room) throw new Error('房间不存在');
+
+        const seat = seatOf(room, existing.playerId);
+        const r = chooseSide(room.flow, seat, msg.side);
+        if (!r.ok) {
+          this.send(existing, { type: 'error', message: r.reason });
+          return existing;
+        }
+
+        this.touchRoom(room);
+        this.broadcastSeats(room);
+        this.persistRoom(room);
         return existing;
       }
 
