@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { joinByForm } from './lobby-helpers.js';
 
 /**
  * 单文件 exe 端到端验收
@@ -16,10 +17,7 @@ const BASE = process.env['EXE_URL'] ?? 'http://127.0.0.1:5300';
 const WS = BASE.replace(/^http/, 'ws');
 
 async function join(page: Page, room: string, name: string): Promise<void> {
-  await page.getByTestId('server-input').fill(WS);
-  await page.getByTestId('room-input').fill(room);
-  await page.getByTestId('name-input').fill(name);
-  await page.getByTestId('mode-select').selectOption('online');
+  await joinByForm(page, WS, room, name);
   await page.waitForTimeout(400);
   await expect
     .poll(async () => (await page.getByTestId('online-status').textContent()) ?? '', { timeout: 15_000 })

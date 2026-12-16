@@ -167,6 +167,22 @@ export class GameView {
       label.setAttribute('data-testid', `board-label-${board}`);
       boardEl.append(label);
 
+      /*
+       * 占领标识：整个宫被 A 或 B 拿下时，盖一个大 ✕ / ○。
+       *
+       * 为什么需要：原来只用边框颜色区分（绿= A、红= B），
+       * 棋盘缩小或色弱时几乎看不出「这个宫已经被拿走了」。
+       * 大字符最直观 —— 一眼就能看到哪些宫已经封死。
+       *
+       * 用独立覆盖层而不是替换宫内容：宫内的落子痕迹要保留
+       * （玩家需要看到「怎么赢的」），标识叠在上面就行。
+       */
+      const mark = document.createElement('span');
+      mark.className = 'jg-sub-owner-mark';
+      mark.setAttribute('data-testid', `board-owner-${board}`);
+      mark.setAttribute('aria-hidden', 'true');
+      boardEl.append(mark);
+
       for (let c = 1; c <= 9; c++) {
         const cell = c as CellIndex;
         const cellOriginPos = cellOrigin(cell);
@@ -303,6 +319,17 @@ export class GameView {
       el.classList.toggle('jg-sub--forced', !choosing && legal.has(board));
       el.classList.toggle('jg-sub--selectable', choosing && legal.has(board));
       el.dataset['owner'] = String(owner);
+
+      /*
+       * 大标识：A 用 ✕，B 用 ○，平局宫用「—」。
+       *
+       * 平局宫也要标 —— 它同样是「已封死、不能再进」，
+       * 不给标识的话玩家会反复去点。
+       */
+      const markEl = el.querySelector<HTMLElement>('.jg-sub-owner-mark');
+      if (markEl) {
+        markEl.textContent = owner === 1 ? '✕' : owner === 2 ? '○' : owner === 3 ? '—' : '';
+      }
     }
   }
 
@@ -701,11 +728,67 @@ export class GameController {
     this.view.rebuildLog([]);
     this.view.render(this.state, []);
     this.options.onStateChange?.();
+
+    /*
+     * 切到非联机模式时**必须断开**联机客户端。
+     *
+     * 否则房间界面的 stage 还留着，`syncScreen()` 会继续判定
+     * 「已连接且未开局」→ 停在房间界面，切回双人模式却进不了棋盘。
+     */
+    if (this.options.mode !== 'online' && this.online) {
+      this.online.disconnect();
+      this.online = null;
+      this.onlineStatus = 'idle';
+      this.stage = null;
+      this.seat1Name = null;
+      this.seat2Name = null;
+      this.spectatorNames = [];
+      this.view.setOnlineStatus('idle');
+      this.view.setRoomStage(null);
+    }
+
     if (this.options.mode === 'online') {
-      this.connectOnline();
+      /*
+       * ⚠️ 联机模式**不自动连接**。
+       *
+       * 房间界面的流程是：切到联机 → 看到「加入房间」表单 → 填完点提交 → 才连。
+       * 若这里直接 connectOnline()，会用顶部控件的默认值（房间 room1）连上去，
+       * 用户还没输入房间号就已经在房间里了 —— 表单根本没机会显示。
+       */
+      this.onlineStatus = 'idle';
+      this.view.setOnlineStatus('idle');
+      this.options.onLobbyChange?.();
     } else {
       this.maybeTriggerAi();
     }
+  }
+
+  /**
+   * 用给定参数加入房间（房间界面的「加入房间」按钮走这里）。
+   *
+   * @returns 参数不全时返回原因
+   */
+  joinRoom(opts: {
+    serverUrl: string;
+    roomId: string;
+    name: string;
+    spectate: boolean;
+  }): string | null {
+    if (!opts.serverUrl) return '请填写服务器地址';
+    if (!opts.roomId) return '请填写房间号';
+    if (!opts.name) return '请填写昵称';
+
+    this.options = {
+      ...this.options,
+      mode: 'online',
+      serverUrl: opts.serverUrl,
+      roomId: opts.roomId,
+      playerId: opts.name,
+      spectator: opts.spectate,
+    };
+
+    this.connectOnline();
+    return null;
   }
 
   /** 本局已走的动作数（供测试与 UI 读取） */
@@ -883,6 +966,28 @@ export class GameController {
   /** 联机状态提示 */
   getOnlineStatus(): string {
     return this.onlineStatus;
+  }
+
+  /**
+   * 主动断开联机，并切回「未连接」状态。
+   *
+   * 与 `setOptions({mode:'pvp'})` 的区别：那个会连模式一起换掉，
+   * 而房间界面的「离开房间」只是想退出当前房间 ——
+   * 用户很可能要换个房间号再进，不该被迫重选模式。
+   *
+   * 断开后 `getStage()` 返回 null，`syncScreen()` 据此回到加入房间表单。
+   */
+  disconnectOnline(): void {
+    this.online?.disconnect();
+    this.online = null;
+    this.onlineStatus = 'idle';
+    this.stage = null;
+    this.seat1Name = null;
+    this.seat2Name = null;
+    this.spectatorNames = [];
+    this.view.setOnlineStatus('idle');
+    this.view.setRoomStage(null);
+    this.options.onLobbyChange?.();
   }
 
   /** 连接联机服务器 */

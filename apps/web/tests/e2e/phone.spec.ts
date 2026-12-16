@@ -1,4 +1,5 @@
 import { test, expect, type Page, devices } from '@playwright/test';
+import { passLobby, joinByForm } from './lobby-helpers.js';
 import { GameServer } from '@jiugong/server';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -70,12 +71,8 @@ async function joinOnPhone(
   name: string,
   intent: 'play' | 'spectate',
 ): Promise<void> {
-  await page.getByTestId('server-input').fill(wsUrl);
-  await page.getByTestId('room-input').fill(room);
-  await page.getByTestId('name-input').fill(name);
-  await page.getByTestId('mode-select').selectOption('online');
-  await page.waitForTimeout(300);
-  await page.getByTestId('spectator-toggle').setChecked(intent === 'spectate');
+  // 观战意图在加入表单里勾选（顶部那个复选框在游戏界面，房间阶段不可见）
+  await joinByForm(page, wsUrl, room, name, intent === 'spectate');
   await page.waitForTimeout(400);
 }
 
@@ -147,6 +144,7 @@ test.describe('手机可玩性', () => {
     expect(roles).toEqual(['seat1', 'seat2', 'spectator']);
 
     // 触屏落子
+    await passLobby(p1!, p2!);
     await p1!.getByTestId('cell-1-1').tap();
 
     // 观战者应当看到

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { passLobby, joinByForm } from './lobby-helpers.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { GameServer } from '@jiugong/server';
@@ -40,18 +41,13 @@ async function joinAs(
   name: string,
   spectator: boolean,
 ): Promise<void> {
-  await page.getByTestId('server-input').fill(url);
-  await page.getByTestId('room-input').fill(room);
-  await page.getByTestId('name-input').fill(name);
-
-  // ⚠️ 顺序很重要：观战复选框只在联机模式可见。
-  // 先切模式，再勾选；否则 setChecked 会等一个隐藏元素，直接超时。
-  await page.getByTestId('mode-select').selectOption('online');
-  await page.waitForTimeout(250);
-
-  await page.getByTestId('spectator-toggle').setChecked(spectator);
-  // 勾选会触发 change → 以新身份重连，等它连上
-  await page.waitForTimeout(250);
+  /*
+   * 走房间界面的加入表单。
+   *
+   * 旧写法（顶部工具栏 + 勾 spectator-toggle）依赖「切模式就自动连」，
+   * 现在的房间界面不自动连了 —— 必须在表单里勾「只想观战」再提交。
+   */
+  await joinByForm(page, url, room, name, spectator);
 }
 
 async function waitConnected(page: Page): Promise<void> {
@@ -133,6 +129,7 @@ test.describe('观战模式', () => {
     await waitConnected(spec);
 
     // 玩家落子
+    await passLobby(p1, p2); // 穿过大厅进 playing
     await p1.getByTestId('cell-1-1').click();
 
     // 观战者应当看到
@@ -171,6 +168,7 @@ test.describe('观战模式', () => {
     expect(before.every((v) => v === 0)).toBe(true);
 
     // 观战者点击落子格
+    await passLobby(p1, p2); // 穿过大厅进 playing
     await spec.getByTestId('cell-1-1').click({ force: true });
     await spec.waitForTimeout(600);
 
@@ -211,17 +209,25 @@ test.describe('观战模式', () => {
     await ctx.close();
   });
 
-  test('观战开关只在联机模式显示', async ({ page }) => {
+  test('观战选项在房间界面的加入表单里', async ({ page }) => {
+    /*
+     * ⚠️ 语义已变（房间界面独立出来之后）。
+     *
+     * 以前观战是顶部工具栏的一个复选框，只在联机模式显示。
+     * 现在联机走**独立的加入房间表单**，观战选项在表单里
+     * （`join-spectate`），顶部工具栏那份属于游戏界面、联机时根本看不到。
+     *
+     * 这个测试守的是：**观战入口在表单里存在且可用**。
+     */
     await page.goto('/');
 
-    // 默认 pvp：隐藏
-    await expect(page.getByTestId('spectator-wrap')).toBeHidden();
+    // 非联机模式：游戏界面，没有加入表单
+    await expect(page.getByTestId('join-spectate')).toHaveCount(0);
 
-    await page.getByTestId('mode-select').selectOption('pve');
-    await expect(page.getByTestId('spectator-wrap')).toBeHidden();
-
+    // 切联机 → 房间界面 → 表单里的观战勾选框
     await page.getByTestId('mode-select').selectOption('online');
-    await expect(page.getByTestId('spectator-wrap')).toBeVisible();
+    await page.waitForTimeout(500);
+    await expect(page.getByTestId('join-spectate')).toBeVisible();
   });
 
   /**

@@ -1184,3 +1184,59 @@ button.jg-btn:focus-visible {
     padding: 5px 11px;
   }
 }
+
+/* ================================================================
+ * 宫占领标识（大 ✕ / ○）
+ *
+ * 为什么要有：原来只用边框颜色区分归属，棋盘缩小时几乎看不出
+ * 哪些宫已经封死。一个大字符能一眼扫出来。
+ *
+ * 三条硬约束：
+ *   1. `pointer-events: none` —— 不能挡住宫内的点击判定
+ *   2. 半透明 —— 要能看见宫内原本的三连子（玩家需要「怎么赢的」）
+ *   3. 字号用容器比例（cqw/cqh），棋盘缩放时标识跟着缩
+ * ================================================================ */
+
+.jg-sub-owner-mark {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  /* 不拦截点击，否则占领宫内的格子会变成「点不到但也没禁用」的怪状态 */
+  pointer-events: none;
+
+  font-size: clamp(3rem, 62cqw, 7rem);
+  font-weight: 700;
+  line-height: 1;
+  /* 用透明度而不是换颜色 —— 换颜色会和宫内的 A/B 棋子撞色 */
+  opacity: 0.42;
+  color: transparent;
+  user-select: none;
+}
+
+/* 尺寸容器查询：让字号跟着宫的大小走（旧浏览器回落到 clamp 的 3rem 下限） */
+.jg-sub {
+  container-type: size;
+}
+
+.jg-sub--a > .jg-sub-owner-mark {
+  color: var(--jg-a);
+}
+
+.jg-sub--b > .jg-sub-owner-mark {
+  color: var(--jg-b);
+}
+
+.jg-sub--draw > .jg-sub-owner-mark {
+  color: var(--jg-muted);
+  font-size: clamp(2rem, 42cqw, 5rem);
+}
+
+/* 横屏等矮视口下大幅缩小时，保证标识仍可辨 */
+@media (max-height: 560px) {
+  .jg-sub-owner-mark {
+    font-size: clamp(2rem, 58cqw, 4rem);
+  }
+}

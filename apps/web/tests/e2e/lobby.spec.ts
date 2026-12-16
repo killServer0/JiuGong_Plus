@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { joinByForm } from './lobby-helpers.js';
 
 /**
  * YGOMobile 式房间流程验收
@@ -14,10 +15,7 @@ const WS = process.env['LOBBY_WS'] ?? 'ws://127.0.0.1:5181';
 
 /** 进房（联机模式） */
 async function joinRoom(page: Page, room: string, name: string): Promise<void> {
-  await page.getByTestId('server-input').fill(WS);
-  await page.getByTestId('room-input').fill(room);
-  await page.getByTestId('name-input').fill(name);
-  await page.getByTestId('mode-select').selectOption('online');
+  await joinByForm(page, WS, room, name);
   await page.waitForTimeout(500);
   await expect
     .poll(async () => (await page.getByTestId('online-status').textContent()) ?? '', { timeout: 15_000 })

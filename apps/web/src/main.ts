@@ -216,33 +216,52 @@ function syncControlVisibility(): void {
 }
 
 syncControlVisibility();
-app.append(controls);
+
+/*
+ * ==================================================================
+ * 两个互斥的界面（参考 YGOMobile）
+ * ==================================================================
+ *
+ * 之前是把大厅卡片叠在棋盘上方，这样「房间」和「对局」混在一个页面里，
+ * 分不清自己到底是在等人还是在打牌。改成两个独立容器，同一时刻只显示一个：
+ *
+ *   screenHome  加入房间表单 / 房间内座位列表（waiting、rps）
+ *   screenGame  棋盘 + 状态条 + 日志（playing，以及所有本地模式）
+ *
+ * 切换由 syncScreen() 统一决定，不允许各改各的。
+ */
+const screenHome = document.createElement('section');
+screenHome.className = 'jg-screen jg-screen--home';
+screenHome.setAttribute('data-testid', 'screen-home');
+app.append(screenHome);
+
+const screenGame = document.createElement('section');
+screenGame.className = 'jg-screen jg-screen--game';
+screenGame.setAttribute('data-testid', 'screen-game');
+app.append(screenGame);
+
+// 控件区只属于「游戏界面」—— 房间界面有自己的表单
+screenGame.append(controls);
+
+/** 房间界面里的容器（大厅组件挂在这里） */
+const lobbyHost = document.createElement('div');
+lobbyHost.className = 'jg-lobby-host';
+screenHome.append(lobbyHost);
 
 // ---------- 棋盘容器（视图渲染时只清这个）----------
 const boardHost = document.createElement('div');
 boardHost.className = 'jg-host';
-app.append(boardHost);
+screenGame.append(boardHost);
 
 const replayHost = document.createElement('div');
 replayHost.className = 'jg-replay-host';
 replayHost.style.display = 'none';
-app.append(replayHost);
+screenGame.append(replayHost);
 
 const archiveHost = document.createElement('div');
 archiveHost.className = 'jg-archive-host';
 archiveHost.style.display = 'none';
-app.append(archiveHost);
-
-/*
- * ---------- 房间大厅（YGOMobile 式）----------
- *
- * 放在棋盘**之前**：联机时先进大厅，准备/猜拳完成才显示棋盘。
- * 顺序很重要 —— append 顺序决定 DOM 位置，大厅在上更符合直觉。
- */
-const lobbyHost = document.createElement('div');
-lobbyHost.className = 'jg-lobby-host';
-lobbyHost.style.display = 'none';
-app.insertBefore(lobbyHost, boardHost);
+screenGame.append(archiveHost);
 
 /** 大厅实例（回调在下面接线，此时 controller 还没建） */
 let lobby: RoomLobby | null = null;
@@ -263,15 +282,73 @@ const controller = new GameController(boardHost, {
     syncSeatButton();
   },
   // 房间流程 / 座位 / 观战名册变化 → 重画大厅
-  onLobbyChange: () => syncLobby(),
+  onLobbyChange: () => syncScreen(),
 });
 
 /*
- * ---------- 房间大厅接线 ----------
+ * ---------- 房间界面接线 ----------
  *
  * 建在 controller 之后：回调里要调 controller.getOnlineClient()。
  */
+/** 房间界面的表单记住上一次填的值（重连时不用重打） */
+const lastJoin = {
+  serverUrl: serverInput.value,
+  roomId: roomInput.value,
+  name: nameInput.value,
+  spectate: false,
+};
+
 lobby = new RoomLobby(lobbyHost, {
+  onJoin: (opts) => {
+    lastJoin.serverUrl = opts.serverUrl;
+    lastJoin.roomId = opts.roomId;
+    lastJoin.name = opts.name;
+    lastJoin.spectate = opts.spectate;
+
+    /*
+     * 把表单值写回顶部控件（让游戏界面的工具栏显示同一套参数），
+     * 然后显式加入房间。
+     *
+     * ⚠️ 不要走 `modeSelect.value = 'online'` + `setOptions()`：
+     * setOptions 只负责切模式，联机连接由 joinRoom() 显式发起 ——
+     * 否则「切模式就自动连默认房间」的老行为会回来，表单又看不到。
+     */
+    serverInput.value = opts.serverUrl;
+    roomInput.value = opts.roomId;
+    nameInput.value = opts.name;
+    spectatorCheck.checked = opts.spectate;
+
+    // 同步下拉框（不触发 change，避免 setOptions 抢在 joinRoom 前面）
+    modeSelect.value = 'online';
+    syncControlVisibility();
+
+    const err = controller.joinRoom(opts);
+    if (err) {
+      showNotice(err, true);
+      return;
+    }
+    syncScreen();
+  },
+  onLeave: () => {
+    // 回房间界面（断开连接但不切回 pvp，用户可能想换个房间号再进）
+    controller.disconnectOnline();
+    syncScreen();
+  },
+  onSit: () => controller.getOnlineClient()?.sit(),
+  onStand: () => controller.getOnlineClient()?.stand(),
+  onBackToLocal: () => {
+    /*
+     * 回单机：先断开，再切模式。
+     *
+     * 顺序不能反 —— 先切 pvp 时 reset() 里已经会断开（我在 view.ts 补的），
+     * 但显式断开一次更稳：即使将来 reset 的行为变了，这里也不会留下半连接状态。
+     */
+    controller.disconnectOnline();
+    modeSelect.value = 'pvp';
+    syncControlVisibility();
+    controller.setOptions(readOptions());
+    syncScreen();
+  },
   onReady: (ready) => controller.getOnlineClient()?.setReady(ready),
   onStart: () => controller.getOnlineClient()?.startGame(),
   onRps: (hand) => controller.getOnlineClient()?.sendRps(hand),
@@ -279,52 +356,102 @@ lobby = new RoomLobby(lobbyHost, {
 });
 
 /**
- * 按当前状态刷新大厅与棋盘可见性。
+ * 决定当前该显示哪个界面。
  *
- * 三条规则：
- *   1. 非联机模式 → 隐藏大厅，棋盘始终可见
- *   2. 联机但没 stage（还没收到） → 隐藏大厅
- *   3. 联机且 playing → 隐藏大厅，显示棋盘
+ * 判定顺序（先到先得）：
+ *
+ *   1. 非联机模式（双人 / 人机）→ **始终游戏界面**，房间概念不适用
+ *   2. 联机但还没连上 / 没收到 stage → **房间界面**（显示加入表单）
+ *   3. 联机且 phase !== 'playing' → **房间界面**
+ *   4. 联机且 phase === 'playing' → **游戏界面**
+ *
+ * 为什么不让两边各自 setVisible：两处判断早晚会不一致，
+ * 出现「两个界面同时显示」或「都不显示」的空白页。
+ * 统一由这一个函数算，其他地方只调它。
  */
-function syncLobby(): void {
+function syncScreen(): void {
   const online = controller.getMode() === 'online';
-  const client = controller.getOnlineClient();
-  const stage = controller.getStage();
 
-  if (!online || !lobby) {
+  // 非联机 → 直接进游戏
+  if (!online) {
+    showScreen('game');
     lobby?.setVisible(false);
     return;
   }
 
-  if (!stage) {
-    // 刚连上还没收到快照：先不显示大厅，避免闪一下空壳
-    lobby.setVisible(false);
+  const client = controller.getOnlineClient();
+  const stage = controller.getStage();
+  const status = controller.getOnlineStatus();
+
+  /* 还没连上：显示加入房间表单 */
+  if (!client || !stage) {
+    showScreen('home');
+    lobby?.setVisible(true);
+    if (lobby) {
+      lobby.render({
+        // stage 缺失时给一份「占位」——表单不读 stage 的任何字段
+        stage: {
+          phase: 'waiting',
+          hostId: null,
+          seat1Ready: false,
+          seat2Ready: false,
+          rps: { seat1: null, seat2: null, winner: null, draw: false },
+          firstPlayer: null,
+        },
+        connected: false,
+        connStatus: status,
+        serverUrl: lastJoin.serverUrl,
+        roomIdInput: lastJoin.roomId,
+        nameInput: lastJoin.name,
+        spectate: lastJoin.spectate,
+        role: 'spectator',
+        myId: readOptions().playerId,
+        seat1Name: null,
+        seat2Name: null,
+        spectatorNames: [],
+        roomId: lastJoin.roomId,
+      });
+    }
     return;
   }
 
-  const names = controller.getSeatNames();
-
-  if (stage.phase === 'playing') {
-    lobby.setVisible(false);
+  /* 已连上但对局还没开始：房间内 */
+  if (stage.phase !== 'playing') {
+    showScreen('home');
+    lobby?.setVisible(true);
+    const names = controller.getSeatNames();
+    lobby?.render({
+      stage,
+      connected: true,
+      connStatus: status,
+      hasFreeSeat: client.hasFreeSeat(),
+      role: client.getRole() ?? 'spectator',
+      myId: readOptions().playerId,
+      seat1Name: names.seat1,
+      seat2Name: names.seat2,
+      spectatorNames: controller.getSpectatorNames(),
+      roomId: readOptions().roomId,
+    });
     return;
   }
 
-  lobby.setVisible(true);
-  lobby.render({
-    stage,
-    role: client?.getRole() ?? 'spectator',
-    myId: readOptions().playerId,
-    seat1Name: names.seat1,
-    seat2Name: names.seat2,
-    spectatorNames: controller.getSpectatorNames(),
-    roomId: readOptions().roomId,
-  });
+  /* 对局中：棋盘 */
+  showScreen('game');
+  lobby?.setVisible(false);
 }
 
-// 初始同步一次按钮状态（此时 controller 已就绪）
+/** 切界面（同一时刻只有一个可见） */
+function showScreen(which: 'home' | 'game'): void {
+  const home = which === 'home';
+  screenHome.hidden = !home;
+  screenGame.hidden = home;
+  app!.dataset['screen'] = which;
+}
+
+// 初始同步
 syncUndoButton();
 syncSeatButton();
-syncLobby();
+syncScreen();
 
 /** 读控件值 */
 function readOptions() {
@@ -352,6 +479,7 @@ for (const el of [
   el.addEventListener('change', () => {
     syncControlVisibility();
     controller.setOptions(readOptions());
+    syncScreen();
   });
 }
 

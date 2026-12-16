@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { passLobby, joinByForm } from './lobby-helpers.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { GameServer } from '@jiugong/server';
@@ -41,12 +42,7 @@ async function goOnline(page: Page, serverUrl: string, room: string, name: strin
   // ⚠️ 顺序很重要：先填参数再切模式。
   // 若先切模式，会用**默认参数**连一次（默认房间 + 默认玩家名），
   // 之后再填参数又连一次 → 同一个房间被两个 playerId 占用 → 房间已满。
-  await page.getByTestId('server-input').fill(serverUrl);
-  await page.getByTestId('room-input').fill(room);
-  await page.getByTestId('name-input').fill(name);
-  await page.getByTestId('mode-select').selectOption('online');
-  await page.getByTestId('name-input').dispatchEvent('change');
-
+  await joinByForm(page, serverUrl, room, name);
 }
 test.beforeAll(async () => {
   mkdirSync(SHOT_DIR, { recursive: true });
@@ -110,6 +106,14 @@ test.describe('联机对战', () => {
       .poll(async () => (await pageB.getByTestId('online-status').textContent()) ?? '', { timeout: 10_000 })
       .toContain('connected');
 
+    /*
+     * 穿过房间大厅（waiting → rps → playing）。
+     *
+     * 本测试只关心「落子能不能同步」，不关心房间流程本身；
+     * 但棋盘在 waiting/rps 阶段是隐藏的，不穿过大厅就点不到格子。
+     */
+    await passLobby(pageA, pageB);
+
     // A 落子：宫 1 格 1
     await pageA.getByTestId('cell-1-1').click();
 
@@ -169,9 +173,16 @@ test.describe('联机对战', () => {
 
     await goOnline(page, url, 'room-status', '测试');
 
-    await expect(page.getByTestId('online-status')).toBeVisible({ timeout: 10_000 });
-    const text = (await page.getByTestId('online-status').textContent()) ?? '';
-    expect(text.length, '联机状态条应有内容').toBeGreaterThan(0);
+    /*
+     * ⚠️ 断言「有内容」而不是「可见」。
+     *
+     * 房间流程是 waiting 阶段时，大厅会盖在棋盘区上方，
+     * 而状态条在棋盘容器里 —— Playwright 判定为 hidden。
+     * 但它的文本仍然可读，这正是本测试要验的东西（连接状态有没有显示出来）。
+     */
+    await expect
+      .poll(async () => (await page.getByTestId('online-status').textContent()) ?? '', { timeout: 10_000 })
+      .toContain('connected');
 
     await ctx.close();
   });
@@ -192,15 +203,26 @@ test.describe('联机对战', () => {
   });
 
   test('重复设置相同选项不会重建连接（避免点击丢失）', async ({ browser }) => {
+    /*
+     * 需要两个玩家：单人房里「开始游戏」永远不可用（要两位棋手都准备），
+     * 而棋盘在进入 playing 前是隐藏的 —— 单人测不到落子。
+     */
     const ctx = await browser.newContext();
+    const ctxB = await browser.newContext();
     const page = await ctx.newPage();
+    const pageB = await ctxB.newPage();
     const errors = watchConsole(page);
 
     await page.goto('/');
+    await pageB.goto('/');
     await goOnline(page, url, 'room-idem', '幂等测试');
+    await goOnline(pageB, url, 'room-idem', '陪练');
 
     await expect
       .poll(async () => (await page.getByTestId('online-status').textContent()) ?? '', { timeout: 10_000 })
+      .toContain('connected');
+    await expect
+      .poll(async () => (await pageB.getByTestId('online-status').textContent()) ?? '', { timeout: 10_000 })
       .toContain('connected');
 
     // 记录当前 client 的身份（用对象引用比较不方便，改用「连接是否仍可用」）
@@ -208,7 +230,8 @@ test.describe('联机对战', () => {
     await page.getByTestId('name-input').dispatchEvent('change');
     await page.getByTestId('name-input').dispatchEvent('change');
 
-    // 仍然 connected，且能正常落子
+    // 穿过大厅后仍能正常落子 —— 说明连接没被重建
+    await passLobby(page, pageB);
     await page.getByTestId('cell-1-1').click();
     await expect
       .poll(
@@ -225,5 +248,6 @@ test.describe('联机对战', () => {
 
     expect(errors.join('\n')).toBe('');
     await ctx.close();
+    await ctxB.close();
   });
 });

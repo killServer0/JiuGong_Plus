@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { passLobby, joinByForm } from './lobby-helpers.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { GameServer } from '@jiugong/server';
@@ -34,12 +35,14 @@ async function joinRoomAs(
   name: string,
   intent: 'play' | 'spectate',
 ): Promise<void> {
-  await page.getByTestId('server-input').fill(url);
-  await page.getByTestId('room-input').fill(room);
-  await page.getByTestId('name-input').fill(name);
-  await page.getByTestId('mode-select').selectOption('online');
-  await page.waitForTimeout(250);
-  await page.getByTestId('spectator-toggle').setChecked(intent === 'spectate');
+  /*
+   * 观战意图在**加入表单里**勾选。
+   *
+   * 不能再走「先连上、再勾顶部 spectator-toggle 重连」——
+   * 房间界面的表单提交才是唯一的进房入口，
+   * 顶部工具栏那个复选框现在只在游戏界面里，且不会触发重连。
+   */
+  await joinByForm(page, url, room, name, intent === 'spectate');
   await page.waitForTimeout(300);
 }
 
@@ -111,7 +114,8 @@ test.describe('房间机制', () => {
     await expect(p3!.getByTestId('notice')).toContainText('座位已满');
 
     // 观战徽章出现
-    await expect(p3!.getByTestId('spectator-badge')).toBeVisible();
+    // 房间界面里「你在观战」徽章（游戏界面那个同名徽章此时不可见）
+    await expect(p3!.locator('[data-testid="lobby"] [data-testid="spectator-badge"]')).toBeVisible();
 
     // 服务器视角（summary 返回的是**显示名**，不是 playerId）
     expect(server?.summary('rm-2')?.seat1).toBe('甲');
@@ -158,26 +162,30 @@ test.describe('房间机制', () => {
     await waitConnected(p2!);
     await waitConnected(spec!);
 
+    /*
+     * 座位操作的入口在**房间界面**的按钮组里（lobby-sit / lobby-stand）。
+     *
+     * 顶部工具栏那个 seat-toggle 属于游戏界面，房间阶段看不到它。
+     */
     // 三个都连上了，座位满 → 观战者的「上桌」应禁用
-    await expect(spec!.getByTestId('seat-toggle')).toBeVisible();
-    await expect(spec!.getByTestId('seat-toggle')).toBeDisabled();
-    await expect(spec!.getByTestId('seat-toggle')).toHaveText('上桌');
+    await expect(spec!.getByTestId('lobby-sit')).toBeVisible();
+    await expect(spec!.getByTestId('lobby-sit')).toBeDisabled();
 
     // p2 离桌
-    await p2!.getByTestId('seat-toggle').click();
-    await expect(p2!.getByTestId('seat-toggle')).toHaveText('上桌');
+    await p2!.getByTestId('lobby-stand').click();
+    await expect(p2!.getByTestId('lobby-sit')).toBeVisible();
 
     // 空位出现，观战者可以上桌
     await expect
-      .poll(async () => spec!.getByTestId('seat-toggle').isEnabled(), { timeout: 10_000 })
+      .poll(async () => spec!.getByTestId('lobby-sit').isEnabled(), { timeout: 10_000 })
       .toBe(true);
 
-    await spec!.getByTestId('seat-toggle').click();
+    await spec!.getByTestId('lobby-sit').click();
 
     // 变成座位 2
     await expect.poll(async () => role(spec!), { timeout: 10_000 }).toBe('seat2');
-    // 按钮变成「离桌」
-    await expect(spec!.getByTestId('seat-toggle')).toHaveText('离桌');
+    // 上桌后按钮变成「离桌」
+    await expect(spec!.getByTestId('lobby-stand')).toBeVisible();
 
     expect(server?.summary('rm-4')?.seat2).toBe('观众');
 
@@ -196,13 +204,13 @@ test.describe('房间机制', () => {
     await waitConnected(p);
 
     expect(await role(p)).toBe('seat1');
-    await expect(p.getByTestId('seat-toggle')).toHaveText('离桌');
+    await expect(p.getByTestId('lobby-stand')).toBeVisible();
 
-    await p.getByTestId('seat-toggle').click();
+    await p.getByTestId('lobby-stand').click();
 
     await expect.poll(async () => role(p), { timeout: 10_000 }).toBe('spectator');
-    await expect(p.getByTestId('seat-toggle')).toHaveText('上桌');
-    await expect(p.getByTestId('spectator-badge')).toBeVisible();
+    await expect(p.getByTestId('lobby-sit')).toBeVisible();
+    await expect(p.locator('[data-testid="lobby"] [data-testid="spectator-badge"]')).toBeVisible();
 
     await ctx.close();
   });
@@ -223,6 +231,7 @@ test.describe('房间机制', () => {
     await waitConnected(p2!);
 
     // 走一步
+    await passLobby(p1!, p2!);
     await p1!.getByTestId('cell-1-1').click();
     await expect
       .poll(

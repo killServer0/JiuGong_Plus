@@ -30,27 +30,44 @@
   margin-bottom: 14px;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--jg-line-soft);
+  /* 允许收缩，但不允许换行把「离开」挤成竖排 */
+  flex-wrap: nowrap;
+  min-width: 0;
 }
 
 .jg-lobby-room {
   font-size: 17px;
   font-weight: 600;
   color: var(--jg-ink);
+  /*
+   * 房间号可能很长（scr-95580）。
+   * 不换行 + 省略号：换行会把 header 撑高，徽章和阶段跟着错位。
+   */
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.jg-lobby-host {
+/* 房主徽章（原选择器与容器同名，导致继承 max-width 被拉成长条） */
+.jg-lobby-hostbadge {
+  flex: none;
   padding: 2px 9px;
   border-radius: 999px;
   background: var(--jg-forced);
   color: var(--jg-ink);
   font-size: 12px;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .jg-lobby-phase {
+  flex: none;
   margin-left: auto;
   font-size: 13px;
   color: var(--jg-muted);
+  white-space: nowrap;
 }
 
 /* ---------- 座位区 ---------- */
@@ -202,7 +219,15 @@
 
 /* ---------- 棋盘隐藏（waiting / rps 阶段） ---------- */
 
-.jg-host.is-board-hidden {
+/*
+ * ⚠️ 只藏**棋盘和走子日志**，不要用 `.jg-host.is-board-hidden { display:none }`。
+ *
+ * 踩过的坑：`.jg-host` 里还装着状态条与观战条。整块藏掉之后，
+ * 观战者在等待大厅里看不到「观战中 · 只读」徽章，也看不到连接状态 ——
+ * 而这些恰是 waiting 阶段最需要显示的信息。
+ */
+.jg-host.is-board-hidden .jg-board,
+.jg-host.is-board-hidden .jg-log {
   display: none;
 }
 
@@ -230,4 +255,215 @@
     min-width: 92px;
     font-size: 16px;
   }
+}
+
+
+/* ================================================================
+ * 双界面骨架（参考 YGOMobile：房间界面 ≠ 游戏界面）
+ *
+ * 两个互斥容器，同一时刻只有一个可见。
+ * 用 [hidden] 而不是 class 切换 —— hidden 自带 display:none，
+ * 且不会被别的 display 规则意外覆盖（除非显式写 [hidden]{display:...}）。
+ * ================================================================ */
+
+.jg-screen {
+  width: 100%;
+}
+
+.jg-screen[hidden] {
+  display: none !important;
+}
+
+/* 房间界面：垂直居中，像个独立的入口页 */
+.jg-screen--home {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 8px 0 32px;
+}
+
+/* ---------- 加入房间表单 ---------- */
+
+.jg-join {
+  width: 100%;
+  max-width: 420px;
+  padding: 28px 26px 24px;
+  border: 1px solid var(--jg-line-soft);
+  border-radius: 14px;
+  background: var(--jg-surface);
+  box-shadow: 0 4px 18px rgb(0 0 0 / 6%);
+}
+
+.jg-join-title {
+  margin: 0 0 6px;
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--jg-ink);
+  text-align: center;
+}
+
+.jg-join-hint {
+  margin: 0 0 20px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--jg-muted);
+  text-align: center;
+}
+
+.jg-join-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.jg-join-label {
+  flex: none;
+  width: 56px;
+  font-size: 14px;
+  color: var(--jg-muted);
+}
+
+.jg-join-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 42px;
+  padding: 9px 12px;
+  border: 1px solid var(--jg-line-soft);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--jg-ink);
+  /* ≥16px 防 iOS Safari 聚焦时强制放大整页 */
+  font: inherit;
+  font-size: 16px;
+}
+
+.jg-join-input:focus {
+  outline: 2px solid var(--jg-select);
+  outline-offset: -1px;
+  border-color: var(--jg-select);
+}
+
+.jg-join-check {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 16px 0 18px;
+  font-size: 14px;
+  color: var(--jg-ink);
+  cursor: pointer;
+}
+
+.jg-join-check input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--jg-select);
+  cursor: pointer;
+}
+
+.jg-join-submit {
+  width: 100%;
+  min-height: 46px;
+  padding: 12px 20px;
+  border: 1px solid var(--jg-select);
+  border-radius: 9px;
+  background: var(--jg-select);
+  color: #fff;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.jg-join-submit:hover {
+  background: #356ea3;
+  border-color: #356ea3;
+}
+
+.jg-join-status {
+  margin: 14px 0 0;
+  font-size: 13px;
+  color: var(--jg-b);
+  text-align: center;
+}
+
+/* ---------- 房间内：占满可用宽度 ---------- */
+
+.jg-screen--home .jg-lobby-host {
+  max-width: 560px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+/* 房间内的「离开房间」按钮 */
+.jg-lobby-leave {
+  /* 不抢位置：header 里的间距由 gap 统一控制 */
+  flex: none;
+  padding: 5px 12px;
+  border: 1px solid var(--jg-line-soft);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--jg-muted);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.jg-lobby-leave:hover {
+  border-color: var(--jg-b);
+  color: var(--jg-b);
+}
+
+/* ---------- 移动端 ---------- */
+
+@media (max-width: 560px) {
+  .jg-join {
+    padding: 22px 18px 20px;
+  }
+
+  .jg-join-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+  }
+
+  .jg-join-label {
+    width: auto;
+    font-size: 13px;
+  }
+}
+
+/* 返回单机模式（加入表单底部，次级按钮） */
+.jg-join-back {
+  width: 100%;
+  min-height: 42px;
+  margin-top: 10px;
+  padding: 10px 20px;
+  border: 1px solid var(--jg-line-soft);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--jg-muted);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.jg-join-back:hover {
+  border-color: var(--jg-line);
+  color: var(--jg-ink);
+}
+
+/* 房间内「你在观战」徽章 */
+.jg-lobby-mebadge {
+  flex: none;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--jg-select);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
 }

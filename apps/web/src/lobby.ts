@@ -1,32 +1,46 @@
 /**
- * 九宫 Plus · 房间大厅（参考 YGOMobile）
+ * 九宫 Plus · 房间界面（参考 YGOMobile）
  *
- * ## 界面结构
+ * ## 这是**独立界面**，不是浮在棋盘上的卡片
+ *
+ * 参考 YGOMobile：进游戏先看到「加入房间」表单，连上后变成房间内的座位列表，
+ * 房主开始、猜拳分出先后手之后才切到棋盘。
  *
  * ```
- * ┌──────────────────────────────────────┐
- * │  房间 1234            [房主]          │
- * ├──────────────────────────────────────┤
- * │  座位 1  玩家甲        已准备 ✓       │
- * │  座位 2  玩家乙        准备中…        │
- * │  观战    观众A / 观众B                │
- * ├──────────────────────────────────────┤
- * │  [ 准备 ]        [ 开始游戏 ](房主)   │
- * └──────────────────────────────────────┘
+ *  ┌─ 界面 1：加入房间 ─────────┐
+ *  │  九宫 Plus                 │
+ *  │  服务器 [ws://...]         │
+ *  │  房间号 [1234]             │
+ *  │  昵称   [玩家]             │
+ *  │  □ 只想观战                │
+ *  │  [ 加入房间 ]              │
+ *  └────────────────────────────┘
+ *              ↓ 连上
+ *  ┌─ 界面 2：房间内 ───────────┐
+ *  │  房间 1234        [房主]   │
+ *  │  座位1 甲    已准备 ✓      │
+ *  │  座位2 乙    未准备        │
+ *  │  观战  (无)                │
+ *  │  [准备]      [开始游戏]    │
+ *  └────────────────────────────┘
+ *              ↓ 开始 + 猜拳
+ *  ┌─ 界面 3：棋盘 ─────────────┐
+ *  └────────────────────────────┘
  * ```
  *
  * ## 阶段
  *
- *   waiting → 显示座位 + 准备按钮
- *   rps     → 显示猜拳界面（石头/剪刀/布）
- *   猜拳赢家 → 显示「先手 / 后手」选择
- *   playing → 隐藏大厅，显示棋盘
+ *   （未连接）→ 加入房间表单
+ *   waiting   → 座位列表 + 准备按钮
+ *   rps       → 猜拳（石头/剪刀/布），赢家选先后手
+ *   playing   → 本界面隐藏，主界面显示棋盘
  *
  * ## 设计原则
  *
  * - 所有状态来自服务器的 `stage` 快照，本地不推断
  * - 按钮可用性由「我是谁 + 阶段 + 是否房主」共同决定
  * - 观战者不显示准备按钮（他们不上桌）
+ * - **未连接时不显示座位表**：空房间的座位列表没有意义，只会误导
  */
 
 import type { RoomStage, RpsHand } from '@jiugong/protocol';
@@ -35,6 +49,17 @@ import type { RoomRole } from '@jiugong/protocol';
 /** 大厅需要的全部输入 */
 export interface LobbyState {
   readonly stage: RoomStage;
+  /** 是否已连上服务器（false = 显示加入房间表单） */
+  readonly connected?: boolean;
+  /** 是否还有空座（决定「上桌」按钮是否可用） */
+  readonly hasFreeSeat?: boolean;
+  /** 连接状态文案（connecting / connected / error…） */
+  readonly connStatus?: string;
+  /** 表单初值 */
+  readonly serverUrl?: string;
+  readonly roomIdInput?: string;
+  readonly nameInput?: string;
+  readonly spectate?: boolean;
   /** 我的角色 */
   readonly role: RoomRole;
   /** 我的 id */
@@ -47,6 +72,16 @@ export interface LobbyState {
 
 /** 大厅回调 */
 export interface LobbyCallbacks {
+  /** 点「加入房间」 */
+  onJoin: (opts: { serverUrl: string; roomId: string; name: string; spectate: boolean }) => void;
+  /** 点「离开房间」 */
+  onLeave: () => void;
+  /** 上桌（观战者 → 空座） */
+  onSit: () => void;
+  /** 从房间界面返回单机模式 */
+  onBackToLocal: () => void;
+  /** 离桌（座位 → 观战） */
+  onStand: () => void;
   onReady: (ready: boolean) => void;
   onStart: () => void;
   onRps: (hand: RpsHand) => void;
@@ -128,12 +163,145 @@ export class RoomLobby {
     // 猜拳结束、进入选边阶段时清掉自己的手势
     if (stage.rps.winner !== null) this.myHand = null;
 
+    /*
+     * 未连接 → 只显示「加入房间」表单。
+     *
+     * 不显示座位表：还没进房就摆一个空座位列表出来，
+     * 玩家会以为自己已经坐下了。
+     */
+    if (s.connected === false) {
+      this.root.dataset['view'] = 'join';
+      this.root.replaceChildren(this.buildJoinForm(s));
+      return;
+    }
+
+    this.root.dataset['view'] = 'room';
     this.root.replaceChildren(
       this.buildHeader(s, isHost),
       this.buildSeats(s, mySeat),
       ...(stage.phase === 'waiting' ? [this.buildWaitingActions(s, isHost, isPlayer)] : []),
       ...(stage.phase === 'rps' ? [this.buildRps(s, isPlayer, mySeat)] : []),
     );
+  }
+
+  /* ---------------- 加入房间表单 ---------------- */
+
+  /**
+   * 加入房间表单（YGOMobile 式的入口页）。
+   *
+   * 表单控件自己持有 DOM，值从 state 里初始化 ——
+   * 不依赖外部把顶部工具栏的输入框搬进来。
+   */
+  private buildJoinForm(s: LobbyState): HTMLElement {
+    const wrap = document.createElement('div');
+    wrap.className = 'jg-join';
+
+    const title = document.createElement('h2');
+    title.className = 'jg-join-title';
+    title.textContent = '加入房间';
+    wrap.append(title);
+
+    const hint = document.createElement('p');
+    hint.className = 'jg-join-hint';
+    hint.textContent = '填好服务器与房间号就能进房。房间号要和对手约定一致。';
+    wrap.append(hint);
+
+    /** 造一行「标签 + 输入框」 */
+    const field = (
+      labelText: string,
+      testId: string,
+      value: string,
+      placeholder: string,
+    ): HTMLInputElement => {
+      const row = document.createElement('label');
+      row.className = 'jg-join-row';
+
+      const span = document.createElement('span');
+      span.className = 'jg-join-label';
+      span.textContent = labelText;
+
+      const input = document.createElement('input');
+      input.className = 'jg-join-input';
+      input.type = 'text';
+      input.value = value;
+      input.placeholder = placeholder;
+      input.setAttribute('data-testid', testId);
+
+      row.append(span, input);
+      wrap.append(row);
+      return input;
+    };
+
+    const server = field('服务器', 'join-server', s.serverUrl ?? 'ws://127.0.0.1:5181', 'ws://…');
+    const room = field('房间号', 'join-room', s.roomIdInput ?? '', '例如 1234');
+    const name = field('昵称', 'join-name', s.nameInput ?? '', '你的名字');
+
+    // 观战勾选
+    const specRow = document.createElement('label');
+    specRow.className = 'jg-join-check';
+    const spec = document.createElement('input');
+    spec.type = 'checkbox';
+    spec.checked = s.spectate === true;
+    spec.setAttribute('data-testid', 'join-spectate');
+    const specText = document.createElement('span');
+    specText.textContent = '只想观战（不占座位，也能看）';
+    specRow.append(spec, specText);
+    wrap.append(specRow);
+
+    // 提交
+    const submit = document.createElement('button');
+    submit.type = 'button';
+    submit.className = 'jg-join-submit';
+    submit.setAttribute('data-testid', 'join-submit');
+    submit.textContent = '加入房间';
+
+    const doJoin = (): void => {
+      this.cb.onJoin({
+        serverUrl: server.value.trim(),
+        roomId: room.value.trim(),
+        name: name.value.trim(),
+        spectate: spec.checked,
+      });
+    };
+
+    submit.addEventListener('click', doJoin);
+    // 回车也能提交（在输入框里按 Enter 是很自然的动作）
+    for (const input of [server, room, name]) {
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') doJoin();
+      });
+    }
+    wrap.append(submit);
+
+    /*
+     * 返回单机模式。
+     *
+     * 房间界面是独立页面，顶部那个「对局模式」下拉在游戏界面里 ——
+     * 用户在加入表单停留时没有任何入口切回双人/人机。
+     */
+    const back = document.createElement('button');
+    back.type = 'button';
+    back.className = 'jg-join-back';
+    back.setAttribute('data-testid', 'join-back');
+    back.textContent = '返回单机模式';
+    back.addEventListener('click', () => this.cb.onBackToLocal());
+    wrap.append(back);
+
+    // 连接状态提示
+    if (s.connStatus && s.connStatus !== 'idle') {
+      const status = document.createElement('p');
+      status.className = 'jg-join-status';
+      status.setAttribute('data-testid', 'join-status');
+      status.textContent =
+        s.connStatus === 'connecting'
+          ? '正在连接…'
+          : s.connStatus === 'connected'
+            ? '已连接，正在进房…'
+            : `连接失败：${s.connStatus}`;
+      wrap.append(status);
+    }
+
+    return wrap;
   }
 
   /* ---------------- 各区块 ---------------- */
@@ -149,7 +317,13 @@ export class RoomLobby {
 
     if (isHost) {
       const badge = document.createElement('span');
-      badge.className = 'jg-lobby-host';
+      /*
+       * ⚠️ 类名必须区别于容器 `.jg-lobby-host`。
+       *
+       * 曾经两者同名，徽章继承了容器的 `max-width: 720px`，
+       * 被拉成一条贯穿整行的黄色长条 —— 看上去像布局炸了。
+       */
+      badge.className = 'jg-lobby-hostbadge';
       badge.setAttribute('data-testid', 'lobby-host-badge');
       badge.textContent = '房主';
       h.append(badge);
@@ -161,6 +335,15 @@ export class RoomLobby {
     phase.textContent =
       s.stage.phase === 'waiting' ? '等待准备' : s.stage.phase === 'rps' ? '猜拳' : '对局中';
     h.append(phase);
+
+    // 离开房间 —— 回加入表单，可换房间号再进
+    const leave = document.createElement('button');
+    leave.type = 'button';
+    leave.className = 'jg-lobby-leave';
+    leave.setAttribute('data-testid', 'lobby-leave');
+    leave.textContent = '离开';
+    leave.addEventListener('click', () => this.cb.onLeave());
+    h.append(leave);
 
     return h;
   }
@@ -216,6 +399,21 @@ export class RoomLobby {
     list.className = 'jg-lobby-seat-name';
     list.textContent = s.spectatorNames.length > 0 ? s.spectatorNames.join(' / ') : '（无）';
     spec.append(list);
+
+    /*
+     * 自己在观战 → 显式标出来。
+     *
+     * 房间界面里没有棋盘，光看名单分不清「我在里面」还是「我在看别人」。
+     * 这个徽章就是回答「我是谁」。
+     */
+    if (mySeat === 0 && s.role === 'spectator') {
+      const me = document.createElement('span');
+      me.className = 'jg-lobby-mebadge';
+      me.setAttribute('data-testid', 'spectator-badge');
+      me.textContent = '你在观战';
+      spec.append(me);
+    }
+
     wrap.append(spec);
 
     return wrap;
@@ -236,11 +434,42 @@ export class RoomLobby {
       btn.addEventListener('click', () => this.cb.onReady(!this.myReady));
       row.append(btn);
     } else {
+      /*
+       * 观战者：给「上桌」按钮（有空位才可用）。
+       *
+       * 以前这里只有一句「你在观战，上桌后才能准备」，而上桌按钮在顶部工具栏 ——
+       * 房间界面独立之后工具栏在游戏界面里，观战者根本没有入口上桌。
+       */
       const hint = document.createElement('span');
       hint.className = 'jg-lobby-hint';
       hint.setAttribute('data-testid', 'lobby-spectator-hint');
-      hint.textContent = '你在观战，上桌后才能准备';
+      hint.textContent = s.hasFreeSeat
+        ? '你在观战，有空位可以上桌'
+        : '你在观战，座位已满';
       row.append(hint);
+
+      const sit = document.createElement('button');
+      sit.type = 'button';
+      sit.className = 'jg-lobby-btn';
+      sit.setAttribute('data-testid', 'lobby-sit');
+      sit.textContent = '上桌';
+      sit.disabled = s.hasFreeSeat !== true;
+      if (!s.hasFreeSeat) sit.title = '座位已满，等人离桌';
+      sit.addEventListener('click', () => {
+        if (!sit.disabled) this.cb.onSit();
+      });
+      row.append(sit);
+    }
+
+    // 棋手：额外给「离桌」（想改看别人打）
+    if (isPlayer) {
+      const stand = document.createElement('button');
+      stand.type = 'button';
+      stand.className = 'jg-lobby-btn';
+      stand.setAttribute('data-testid', 'lobby-stand');
+      stand.textContent = '离桌';
+      stand.addEventListener('click', () => this.cb.onStand());
+      row.append(stand);
     }
 
     // 开始按钮：只有房主有

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { passLobby, joinByForm } from './lobby-helpers.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { GameServer } from '@jiugong/server';
@@ -27,12 +28,13 @@ async function startServer(): Promise<void> {
 }
 
 async function joinAs(page: Page, room: string, name: string, spectator: boolean): Promise<void> {
-  await page.getByTestId('server-input').fill(url);
-  await page.getByTestId('room-input').fill(room);
-  await page.getByTestId('name-input').fill(name);
-  await page.getByTestId('mode-select').selectOption('online');
-  await page.waitForTimeout(250);
-  await page.getByTestId('spectator-toggle').setChecked(spectator);
+  /*
+   * 观战意图在**加入表单里**勾选。
+   *
+   * 旧的「先连上、再勾顶部 spectator-toggle」不再可行：
+   * 那个复选框在游戏界面里，房间阶段是隐藏的，setChecked 会一直等。
+   */
+  await joinByForm(page, url, room, name, spectator);
   await page.waitForTimeout(250);
 }
 
@@ -66,9 +68,15 @@ test.describe('观战者视角', () => {
     await waitConnected(p);
     await waitConnected(s);
 
-    await expect(s.getByTestId('spectator-badge')).toBeVisible();
-    await expect(s.getByTestId('spectator-badge')).toContainText('观战中');
-    await expect(s.getByTestId('spectator-badge')).toContainText('只读');
+    /*
+     * 待人对局阶段（waiting）就是房间界面 —— 观战徽章在这里。
+     *
+     * 以前徽章长在棋盘的状态条上，必须先开一局才看得到；
+     * 现在房间界面独立，进房就能确认「我在观战」。
+     */
+    const badge = s.locator('[data-testid="lobby"] [data-testid="spectator-badge"]');
+    await expect(badge).toBeVisible();
+    await expect(badge).toContainText('观战');
 
     await ctxP.close();
     await ctxS.close();
@@ -87,10 +95,15 @@ test.describe('观战者视角', () => {
     await waitConnected(p);
     await waitConnected(s);
 
-    // 玩家能看到「有人观战」，但没有观战徽章
-    await expect(p.getByTestId('spectator-count')).toBeVisible();
-    await expect(p.getByTestId('spectator-badge')).toHaveCount(0);
-    await expect(p.getByTestId('spectator-count')).toContainText('1 人观战');
+    /*
+     * 玩家在房间界面里能看到观战者名单，但**没有**「你在观战」徽章。
+     *
+     * 房间界面的观战行会把名字列出来（`lobby-spectators`），
+     * 而那个「你在观战」徽章只给观战者本人。
+     */
+    await expect(p.getByTestId('lobby-spectators')).toBeVisible();
+    await expect(p.getByTestId('lobby-spectators')).toContainText('观众乙');
+    await expect(p.locator('[data-testid="lobby"] [data-testid="spectator-badge"]')).toHaveCount(0);
 
     await ctxP.close();
     await ctxS.close();
@@ -244,6 +257,7 @@ test.describe('观战者视角', () => {
     // 观战者初始状态：A 落子
     await expect(s.locator('.jg-status')).toContainText('A 落子');
 
+    await passLobby(p1, p2); // 穿过大厅进 playing
     await p1.getByTestId('cell-1-1').click();
 
     // 落子后应变成 B 落子 + 强制宫
@@ -258,16 +272,27 @@ test.describe('观战者视角', () => {
 
   test('观战者点击棋盘不会改变对局', async ({ browser }) => {
     const ctxP = await browser.newContext();
+    const ctxP2 = await browser.newContext();
     const ctxS = await browser.newContext();
     const p = await ctxP.newPage();
+    const p2 = await ctxP2.newPage();
     const s = await ctxS.newPage();
 
     await p.goto('/');
+    await p2.goto('/');
     await s.goto('/');
     await joinAs(p, 'sv-8', '玩家甲', false);
+    await joinAs(p2, 'sv-8', '玩家丙', false);
     await joinAs(s, 'sv-8', '观众乙', true);
     await waitConnected(p);
+    await waitConnected(p2);
     await waitConnected(s);
+
+    /*
+     * 需要**两个玩家**才能开局（观战者不能点准备）。
+     * 穿过大厅用 p（座位1）和 p2（座位2），观战者 s 只是在旁看。
+     */
+    await passLobby(p, p2);
 
     // 观战者点棋盘
     await s.getByTestId('cell-1-1').click({ force: true });
@@ -277,6 +302,7 @@ test.describe('观战者视角', () => {
     expect(server?.summary('sv-8')?.actionCount).toBe(0);
 
     await ctxP.close();
+    await ctxP2.close();
     await ctxS.close();
   });
 
@@ -317,6 +343,7 @@ test.describe('观战者视角', () => {
     await waitConnected(p2);
     await waitConnected(s);
 
+    await passLobby(p1, p2); // 穿过大厅进 playing
     await p1.getByTestId('cell-1-1').click();
     await expect
       .poll(async () => (await s.locator('.jg-status').textContent()) ?? '', { timeout: 10_000 })

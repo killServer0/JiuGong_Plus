@@ -13,6 +13,18 @@ import { defineConfig, devices } from '@playwright/test';
  */
 export default defineConfig({
   testDir: './tests/e2e',
+  /*
+   * exe.spec.ts 打的是**独立运行的 `九宫Plus.exe`**（:5300），
+   * 不是本配置里的 vite dev（:5180）。
+   *
+   * 放进这里跑必然失败（连不上 :5300），且它验证的是打包产物而非源码。
+   * 单独用 `playwright.exe.config.ts` 跑 —— 先启动 exe 再执行：
+   *
+   *   node scripts/build-exe.mjs
+   *   dist-exe/九宫Plus.exe
+   *   npx playwright test --config playwright.exe.config.ts
+   */
+  testIgnore: ['exe.spec.ts'],
   fullyParallel: false,
   workers: 1,
   retries: 0,

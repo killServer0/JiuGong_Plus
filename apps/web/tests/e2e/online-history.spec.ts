@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { passLobby, joinByForm } from './lobby-helpers.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { GameServer } from '@jiugong/server';
@@ -35,11 +36,7 @@ function watchConsole(page: Page): string[] {
 }
 
 async function goOnline(page: Page, room: string, name: string): Promise<void> {
-  await page.getByTestId('server-input').fill(url);
-  await page.getByTestId('room-input').fill(room);
-  await page.getByTestId('name-input').fill(name);
-  await page.getByTestId('mode-select').selectOption('online');
-  await page.getByTestId('name-input').dispatchEvent('change');
+  await joinByForm(page, url, room, name);
 }
 
 async function waitConnected(page: Page): Promise<void> {
@@ -83,6 +80,7 @@ test.describe('联机对局的动作历史', () => {
     // 联机下本地不预演，落子前历史应为 0
     expect(await actionCount(pageA)).toBe(0);
 
+    await passLobby(pageA, pageB); // 穿过大厅进 playing
     await pageA.getByTestId('cell-1-1').click();
 
     // 等服务器广播回来
@@ -109,6 +107,7 @@ test.describe('联机对局的动作历史', () => {
     await waitConnected(pageA);
     await waitConnected(pageB);
 
+    await passLobby(pageA, pageB); // 穿过大厅进 playing
     await pageA.getByTestId('cell-1-1').click();
     await expect.poll(async () => actionCount(pageA), { timeout: 10_000 }).toBe(1);
 
@@ -139,6 +138,7 @@ test.describe('联机对局的动作历史', () => {
     await waitConnected(pageB);
 
     // 走两步（甲一步，乙一步）
+    await passLobby(pageA, pageB); // 穿过大厅进 playing
     await pageA.getByTestId('cell-1-1').click();
     await expect.poll(async () => actionCount(pageA), { timeout: 10_000 }).toBe(1);
 
@@ -179,6 +179,7 @@ test.describe('联机对局的动作历史', () => {
     await waitConnected(pageA);
     await waitConnected(pageB);
 
+    await passLobby(pageA, pageB); // 穿过大厅进 playing
     await pageA.getByTestId('cell-1-1').click();
     await expect.poll(async () => actionCount(pageA), { timeout: 10_000 }).toBe(1);
 
@@ -221,6 +222,7 @@ test.describe('联机对局的动作历史', () => {
     await waitConnected(pageA);
     await waitConnected(pageB);
 
+    await passLobby(pageA, pageB); // 穿过大厅进 playing
     await pageA.getByTestId('cell-1-1').click();
     await expect.poll(async () => actionCount(pageA), { timeout: 10_000 }).toBe(1);
     await pageB.getByTestId('cell-1-2').click();

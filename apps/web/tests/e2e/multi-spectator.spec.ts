@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { passLobby, joinByForm } from './lobby-helpers.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { GameServer } from '@jiugong/server';
@@ -40,12 +41,8 @@ async function joinAs(
   name: string,
   spectator: boolean,
 ): Promise<void> {
-  await page.getByTestId('server-input').fill(url);
-  await page.getByTestId('room-input').fill(room);
-  await page.getByTestId('name-input').fill(name);
-  await page.getByTestId('mode-select').selectOption('online');
-  await page.waitForTimeout(250);
-  await page.getByTestId('spectator-toggle').setChecked(spectator);
+  // 观战意图在加入表单里勾选（顶部那个复选框在游戏界面，房间阶段不可见）
+  await joinByForm(page, url, room, name, spectator);
   await page.waitForTimeout(250);
 }
 
@@ -109,6 +106,7 @@ test.describe('多观战者', () => {
     expect(server?.summary('multi-1')?.spectatorCount).toBe(3);
 
     // 玩家落子
+    await passLobby(p1!, p2!);
     await p1!.getByTestId('cell-1-1').click();
 
     // 三个观战者都应当看到
@@ -205,6 +203,7 @@ test.describe('多观战者', () => {
     await waitConnected(spec);
 
     // 双方各走一步
+    await passLobby(p1!, p2!); // 穿过大厅进 playing
     await p1.getByTestId('cell-1-1').click();
     await expect.poll(async () => actionCount(spec), { timeout: 10_000 }).toBe(1);
 
@@ -237,7 +236,21 @@ test.describe('服务端持久化', () => {
     await joinAs(page, 'persist-e2e', '甲', false);
     await waitConnected(page);
 
+    /*
+     * 需要第二个玩家：单人房「开始游戏」永远不可用，
+     * 而棋盘在进入 playing 前是隐藏的。
+     *
+     * 这个测试验的是「重启后动作流能恢复」，所以只要有一手动作落盘即可 ——
+     * 陪练玩家的存在不影响结论。
+     */
+    const ctxB = await browser.newContext();
+    const partner = await ctxB.newPage();
+    await partner.goto('/');
+    await joinAs(partner, 'persist-e2e', '乙', false);
+    await waitConnected(partner);
+
     // 走一步
+    await passLobby(page, partner);
     await page.getByTestId('cell-1-1').click();
     await expect.poll(async () => actionCount(page), { timeout: 10_000 }).toBe(1);
 
@@ -245,6 +258,7 @@ test.describe('服务端持久化', () => {
     await page.waitForTimeout(400);
 
     // 关服务器（模拟崩溃/重启）
+    await ctxB.close();
     await ctx.close();
     await server?.close();
     server = null;
@@ -259,7 +273,13 @@ test.describe('服务端持久化', () => {
     await joinAs(page2, 'persist-e2e', '甲', false);
     await waitConnected(page2);
 
-    // 应当拿回动作流
+    /*
+     * 应当拿回动作流。
+     *
+     * ⚠️ 动作数在「重连拿回」时就能读到，但**棋盘要等房间回到 playing
+     * 才会显示**。恢复出来的房间已经是 playing（棋子、动作都在），
+     * 所以这里不需要再过一遍大厅。
+     */
     await expect.poll(async () => actionCount(page2), { timeout: 15_000 }).toBe(1);
     expect((await readCells(page2))[0], '棋盘应恢复').toBe(1);
 
