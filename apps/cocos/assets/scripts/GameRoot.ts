@@ -113,6 +113,27 @@ export class GameRoot extends Component {
     w['__cocosSit'] = (): void => this.netPanel?.sitNow();
     w['__cocosStand'] = (): void => this.netPanel?.standNow();
     w['__cocosSubmit'] = (action: unknown): boolean => this.netPanel?.submit(action) ?? false;
+
+    // AI 对战
+    w['__cocosEnableAi'] = (level?: string): void => {
+      this.startAi(level as never);
+    };
+    w['__cocosDisableAi'] = (): void => {
+      this.boardComponent?.disableAi();
+    };
+    w['__cocosGetState'] = (): unknown => this.boardComponent?.getState() ?? null;
+  }
+
+  /**
+   * 开启 AI 对战（玩家执 A，AI 执 B）。
+   *
+   * 顺手断开联机 —— 单机 AI 与联机不能同时开。
+   */
+  private startAi(level: 'easy' | 'normal' | 'hard' | 'expert' = 'normal'): void {
+    this.netPanel?.disconnectNow();
+    this.boardComponent?.disableOnline();
+    this.boardComponent?.reset();
+    this.boardComponent?.enableAi(2, level);
   }
 
   /** 供测试读取 */

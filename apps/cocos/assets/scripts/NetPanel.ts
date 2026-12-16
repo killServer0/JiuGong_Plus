@@ -485,6 +485,12 @@ export class NetPanel extends Component {
     this.connect();
   }
 
+  /** 直接断开（供外部切换模式时调用） */
+  disconnectNow(): void {
+    if (!this.connected) return;
+    this.disconnect();
+  }
+
   /** 直接上桌 */
   sitNow(): void {
     this.client?.sit();

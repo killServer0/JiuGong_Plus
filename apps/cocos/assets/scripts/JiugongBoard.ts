@@ -8,6 +8,8 @@ import {
   decider,
 } from './core/index';
 import type { Action, BoardIndex, CellIndex, GameState, Player } from './core/index';
+import { chooseAiMove, DIFFICULTIES } from './ai/index';
+import type { Difficulty } from './ai/index';
 
 const { ccclass } = _decorator;
 
@@ -86,6 +88,20 @@ export class JiugongBoard extends Component {
 
   /** 是否处于观战（观战时不可落子） */
   private spectator = false;
+
+  /* ---------------- AI 对手 ---------------- */
+
+  /** AI 执哪一方（0 = 关闭 AI，单机双人） */
+  private aiPlayer: Player | 0 = 0;
+
+  /** AI 难度 */
+  private aiDifficulty: Difficulty = DIFFICULTIES['normal']!;
+
+  /** AI 思考中的标志（防重入） */
+  private aiThinking = false;
+
+  /** AI 落子延迟（毫秒）—— 太快会让玩家看不清发生了什么 */
+  private aiDelayMs = 420;
 
   /** 原生 pointerdown 监听器（Cocos 事件系统收不到，改用 DOM） */
   private domHandler: ((ev: PointerEvent) => void) | null = null;
@@ -463,9 +479,78 @@ export class JiugongBoard extends Component {
       this.state = result.state;
       this.history.push(action);
       this.render();
+      this.scheduleAiMove();
     } catch {
       /* 内核拒绝，界面不变 */
     }
+  }
+
+  /* ---------------- AI 对手 ---------------- */
+
+  /**
+   * 开启 AI 对手。
+   *
+   * @param aiPlayer AI 执哪一方（1 或 2）
+   * @param level 难度档（easy / normal / hard / expert）
+   */
+  enableAi(aiPlayer: Player, level: keyof typeof DIFFICULTIES = 'normal'): void {
+    this.aiPlayer = aiPlayer;
+    this.aiDifficulty = DIFFICULTIES[level]!;
+    this.scheduleAiMove();
+  }
+
+  /** 关闭 AI（回到单机双人） */
+  disableAi(): void {
+    this.aiPlayer = 0;
+    this.aiThinking = false;
+  }
+
+  /** AI 是否执这一方 */
+  private aiOwns(player: Player): boolean {
+    return this.aiPlayer !== 0 && this.aiPlayer === player;
+  }
+
+  /**
+   * 若轮到 AI，延迟一会儿后落子。
+   *
+   * ⚠️ 用 setTimeout 而不是立即执行：
+   *   - 立即执行会让 AI 的动作和玩家的动作在同一帧，看不出先后
+   *   - 延迟也给渲染一帧的时间，视觉上更自然
+   *
+   * ⚠️ 防重入：aiThinking 保证同一时刻只有一个 AI 任务在飞，
+   *   否则玩家快速点击会堆积多个 AI 落子。
+   */
+  private scheduleAiMove(): void {
+    if (this.aiPlayer === 0 || this.aiThinking) return;
+    if (isOver(this.state)) return;
+    if (this.netSubmit) return; // 联机模式不走本地 AI
+
+    const who = decider(this.state);
+    if (!this.aiOwns(who)) return;
+
+    this.aiThinking = true;
+    setTimeout(() => {
+      this.aiThinking = false;
+
+      // 延迟期间局面可能已变（玩家重开、联机接管等）
+      if (this.aiPlayer === 0 || isOver(this.state) || this.netSubmit) return;
+      const nowWho = decider(this.state);
+      if (!this.aiOwns(nowWho)) return;
+
+      const turn = chooseAiMove(this.state, this.aiPlayer as Player, this.aiDifficulty);
+      if (!turn.action) return;
+
+      try {
+        const result = applyAction(this.state, turn.action);
+        this.state = result.state;
+        this.history.push(turn.action);
+        this.render();
+        // 递归：AI 可能连走两步（自己指定 + 自己落子）
+        this.scheduleAiMove();
+      } catch {
+        /* 理论上不会：chooseAiMove 的动作一定合法 */
+      }
+    }, this.aiDelayMs);
   }
 
   /* ---------------- 联机接入 ---------------- */
@@ -498,6 +583,9 @@ export class JiugongBoard extends Component {
    */
   applyRemoteState(state: GameState): void {
     this.state = state;
+    // 联机接管后本地 AI 必须停手，否则会和服务器打架
+    this.aiPlayer = 0;
+    this.aiThinking = false;
     this.render();
   }
 
@@ -601,7 +689,10 @@ export class JiugongBoard extends Component {
   reset(): void {
     this.state = createInitialState();
     this.history = [];
+    this.aiThinking = false;
     this.render();
+    // 若 AI 执先手（A），重开后它要自己走第一手
+    this.scheduleAiMove();
   }
 
   getState(): GameState {
