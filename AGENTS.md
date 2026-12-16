@@ -51,6 +51,9 @@
 | Cocos 安装包解压后要补 `snapshot_blob.bin` | `Expand-Archive` 会漏，导致 V8 启动失败 |
 | Cocos 触摸用原生 `pointerdown`，不用 Cocos 事件 | Cocos UI 事件实测收不到 |
 | 改了 rules-core 要跑 `scripts/sync-core.mjs` | Cocos 侧是源码副本 |
+| Cocos 坐标换算必须用 `Camera.worldToScreen()` | `worldPosition` 与 `visibleSize` 单位不同，混算会得出画布外的点 |
+| 联机委托返回 false 时必须回退本地执行 | 否则单机模式点击完全失效 |
+| 联机逻辑与 Web 版共用同一份 `OnlineClient` | 换渲染宿主不改网络逻辑 |
 | 测试全绿不等于测试有效 | `packages/rules-core/tests/mutation.test.ts`（8 变异）+ `apps/web/tests/e2e/effectiveness.spec.ts`（4 注入） |
 | 两份实现必须独立 | `packages/rules-core/tests/python_oracle.py` 不 import 仓库里的 Python 版 |
 | 改了内核必须同步跨语言差分 | `pnpm test:diff`（TS vs Python 逐手比对） |
