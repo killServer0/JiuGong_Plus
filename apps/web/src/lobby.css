@@ -467,3 +467,98 @@
   font-weight: 600;
   white-space: nowrap;
 }
+
+
+/* ================================================================
+ * 身份切换器（上桌 ⇄ 观战）
+ *
+ * 两段式开关：当前身份高亮，另一边可点即切换。
+ * 比「两个独立按钮」更清楚地表达「这是同一个身份的两个状态」。
+ * ================================================================ */
+
+.jg-lobby-actionarea {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.jg-idswitch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--jg-line-soft);
+  border-radius: 9px;
+  background: rgb(255 255 255 / 50%);
+  flex-wrap: wrap;
+}
+
+.jg-idswitch-label {
+  flex: none;
+  font-size: 13px;
+  color: var(--jg-muted);
+}
+
+.jg-idswitch-seg {
+  display: flex;
+  gap: 0;
+  border: 1px solid var(--jg-line-soft);
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
+}
+
+.jg-idswitch-btn {
+  min-width: 76px;
+  min-height: 36px;
+  padding: 7px 16px;
+  border: none;
+  background: transparent;
+  color: var(--jg-ink);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+/* 中间分隔线：两段之间的竖线 */
+.jg-idswitch-btn + .jg-idswitch-btn {
+  border-left: 1px solid var(--jg-line-soft);
+}
+
+.jg-idswitch-btn:hover:not(:disabled):not(.is-on) {
+  background: rgb(61 126 184 / 8%);
+}
+
+/* 当前身份：实心高亮 */
+.jg-idswitch-btn.is-on {
+  background: var(--jg-select);
+  color: #fff;
+  font-weight: 600;
+  cursor: default;
+}
+
+/* 不可点（已在当前状态 / 满座） */
+.jg-idswitch-btn:disabled:not(.is-on) {
+  color: var(--jg-muted);
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.jg-idswitch-note {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--jg-muted);
+}
+
+@media (max-width: 560px) {
+  .jg-idswitch {
+    gap: 8px;
+  }
+
+  .jg-idswitch-btn {
+    min-width: 0;
+    flex: 1;
+    padding: 8px 12px;
+  }
+}

@@ -290,6 +290,17 @@ export function sitDown(
     return { ok: true, role: current, seat: seatOf(room, playerId) ?? 0, downgraded: false };
   }
 
+  /*
+   * ⚠️ 猜拳 / 对局中途**不能上桌**。
+   *
+   * 开局后那两个棋手是「已经确定下这盘棋的人」——
+   * 中途换人进来会毁掉猜拳定下的先后手，也等于把原来的人踢出局。
+   * 等待阶段（waiting）才允许上桌。
+   */
+  if (room.flow.phase !== 'waiting') {
+    return { ok: false, reason: '对局已开始，等这盘结束再上桌' };
+  }
+
   const seat = freeSeat(room);
   if (seat === null) {
     return { ok: false, reason: '座位已满，请等人离桌' };
@@ -327,6 +338,17 @@ export function standUp(
   }
   if (current === 'spectator') {
     return { ok: true, role: 'spectator', seat: 0, downgraded: false };
+  }
+
+  /*
+   * ⚠️ 猜拳 / 对局中途**不能离桌**。
+   *
+   * 理由与 sitDown 对称：那个座位是「已经确定下这盘棋」的位置，
+   * 中途让出来会让对手面对一盘无法继续的棋。
+   * 想退可以点「离开房间」（整局作废）。
+   */
+  if (room.flow.phase !== 'waiting') {
+    return { ok: false, reason: '对局已开始，不能中途离桌' };
   }
 
   // 观战上限检查：别因为离桌把人挤出房间

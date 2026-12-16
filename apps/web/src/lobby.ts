@@ -420,6 +420,21 @@ export class RoomLobby {
   }
 
   private buildWaitingActions(s: LobbyState, isHost: boolean, isPlayer: boolean): HTMLElement {
+    const wrap = document.createElement('div');
+    wrap.className = 'jg-lobby-actionarea';
+
+    /*
+     * 身份切换器（上桌 ⇄ 观战）。
+     *
+     * 为什么做成**一个控件**而不是「上桌按钮」+「离桌按钮」：
+     * 那两个按钮以前分散在两个 if 分支里，观战者只看到「上桌」、
+     * 棋手只看到「离桌」，看不出这是「同一个身份的两个状态」，
+     * 也看不出「上桌最多 2 人」这条约束。
+     *
+     * 现在做成两段式开关：当前身份高亮，另一边可点即切换。
+     */
+    wrap.append(this.buildIdentitySwitch(s, isPlayer));
+
     const row = document.createElement('div');
     row.className = 'jg-lobby-actions';
 
@@ -434,42 +449,14 @@ export class RoomLobby {
       btn.addEventListener('click', () => this.cb.onReady(!this.myReady));
       row.append(btn);
     } else {
-      /*
-       * 观战者：给「上桌」按钮（有空位才可用）。
-       *
-       * 以前这里只有一句「你在观战，上桌后才能准备」，而上桌按钮在顶部工具栏 ——
-       * 房间界面独立之后工具栏在游戏界面里，观战者根本没有入口上桌。
-       */
+      // 观战者：说明为什么不能准备
       const hint = document.createElement('span');
       hint.className = 'jg-lobby-hint';
       hint.setAttribute('data-testid', 'lobby-spectator-hint');
       hint.textContent = s.hasFreeSeat
-        ? '你在观战，有空位可以上桌'
-        : '你在观战，座位已满';
+        ? '你在观战 · 上桌后才能准备'
+        : '你在观战 · 座位已满（最多 2 人上桌）';
       row.append(hint);
-
-      const sit = document.createElement('button');
-      sit.type = 'button';
-      sit.className = 'jg-lobby-btn';
-      sit.setAttribute('data-testid', 'lobby-sit');
-      sit.textContent = '上桌';
-      sit.disabled = s.hasFreeSeat !== true;
-      if (!s.hasFreeSeat) sit.title = '座位已满，等人离桌';
-      sit.addEventListener('click', () => {
-        if (!sit.disabled) this.cb.onSit();
-      });
-      row.append(sit);
-    }
-
-    // 棋手：额外给「离桌」（想改看别人打）
-    if (isPlayer) {
-      const stand = document.createElement('button');
-      stand.type = 'button';
-      stand.className = 'jg-lobby-btn';
-      stand.setAttribute('data-testid', 'lobby-stand');
-      stand.textContent = '离桌';
-      stand.addEventListener('click', () => this.cb.onStand());
-      row.append(stand);
     }
 
     // 开始按钮：只有房主有
@@ -496,7 +483,111 @@ export class RoomLobby {
       row.append(start);
     }
 
-    return row;
+    wrap.append(row);
+    return wrap;
+  }
+
+  /**
+   * 身份切换器：上桌 ⇄ 观战。
+   *
+   * 两种身份互斥，随时可切：
+   *   - 上桌：占一个座位（**最多 2 人**），能准备、能开局
+   *   - 观战：不占座位，能看完整对局
+   *
+   * 满座时「上桌」不可点，并在提示里说明原因 ——
+   * 不能让人反复点一个没反应的按钮。
+   */
+  private buildIdentitySwitch(s: LobbyState, isPlayer: boolean): HTMLElement {
+    /*
+     * 猜拳 / 对局中途**锁定身份**。
+     *
+     * 服务器也会拒绝这类请求（room.ts 的 sitDown/standUp），
+     * 这里禁用按钮是为了「不让用户点了才知道不行」——
+     * 界面先表达约束，服务器再兜底，两边一致。
+     */
+    const locked = s.stage.phase !== 'waiting';
+
+    const box = document.createElement('div');
+    box.className = 'jg-idswitch';
+    box.setAttribute('data-testid', 'identity-switch');
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-label', '身份');
+    if (locked) box.dataset['locked'] = 'true';
+
+    const label = document.createElement('span');
+    label.className = 'jg-idswitch-label';
+    label.textContent = '我的身份';
+    box.append(label);
+
+    const seg = document.createElement('div');
+    seg.className = 'jg-idswitch-seg';
+
+    // ---- 上桌 ----
+    const sit = document.createElement('button');
+    sit.type = 'button';
+    sit.className = 'jg-idswitch-btn';
+    sit.setAttribute('data-testid', 'identity-sit');
+    sit.textContent = '上桌';
+    sit.setAttribute('aria-pressed', isPlayer ? 'true' : 'false');
+    if (isPlayer) sit.classList.add('is-on');
+
+    /*
+     * 可点条件：**自己是观战者 且 有空位**。
+     * 已经是棋手时不用点（当前状态），满座时也不能点。
+     */
+    const canSit = !isPlayer && s.hasFreeSeat === true && !locked;
+    sit.disabled = !canSit;
+    if (locked) {
+      sit.title = '对局已开始，结束后才能换身份';
+    } else if (isPlayer) {
+      sit.title = '你已在座位上';
+    } else if (!s.hasFreeSeat) {
+      sit.title = '座位已满（最多 2 人上桌）';
+    }
+    sit.addEventListener('click', () => {
+      if (!sit.disabled) this.cb.onSit();
+    });
+    seg.append(sit);
+
+    // ---- 观战 ----
+    const spec = document.createElement('button');
+    spec.type = 'button';
+    spec.className = 'jg-idswitch-btn';
+    spec.setAttribute('data-testid', 'identity-spectate');
+    spec.textContent = '观战';
+    spec.setAttribute('aria-pressed', isPlayer ? 'false' : 'true');
+    if (!isPlayer) spec.classList.add('is-on');
+    spec.disabled = !isPlayer || locked; // 已在观战 / 已锁定 时不可点
+    if (locked) spec.title = '对局已开始，结束后才能换身份';
+    else if (!isPlayer) spec.title = '你已在观战';
+    spec.addEventListener('click', () => {
+      if (!spec.disabled) this.cb.onStand();
+    });
+    seg.append(spec);
+
+    box.append(seg);
+
+    /*
+     * 锁定提示。
+     *
+     * 优先说明「为什么不能换身份」—— 这比「座位已满」更贴近用户当下的疑问：
+     * 对局都开始了，还谈什么座位满不满。
+     */
+    const noteText = locked
+      ? '对局进行中 · 身份已锁定'
+      : !isPlayer && s.hasFreeSeat !== true
+        ? '两位棋手都已上桌'
+        : null;
+
+    if (noteText) {
+      const note = document.createElement('span');
+      note.className = 'jg-idswitch-note';
+      note.setAttribute('data-testid', 'identity-note');
+      note.textContent = noteText;
+      box.append(note);
+    }
+
+    return box;
   }
 
   private buildRps(s: LobbyState, isPlayer: boolean, mySeat: number): HTMLElement {

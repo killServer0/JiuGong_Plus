@@ -163,29 +163,30 @@ test.describe('房间机制', () => {
     await waitConnected(spec!);
 
     /*
-     * 座位操作的入口在**房间界面**的按钮组里（lobby-sit / lobby-stand）。
+     * 座位操作的入口是**身份切换器**（identity-sit / identity-spectate）。
      *
-     * 顶部工具栏那个 seat-toggle 属于游戏界面，房间阶段看不到它。
+     * 之前是 lobby-sit / lobby-stand 两个独立按钮，现在合并成两段式开关 ——
+     * 「上桌 ⇄ 观战」是同一个身份的两个状态，分开摆看不出这层关系。
      */
     // 三个都连上了，座位满 → 观战者的「上桌」应禁用
-    await expect(spec!.getByTestId('lobby-sit')).toBeVisible();
-    await expect(spec!.getByTestId('lobby-sit')).toBeDisabled();
+    await expect(spec!.getByTestId('identity-sit')).toBeVisible();
+    await expect(spec!.getByTestId('identity-sit')).toBeDisabled();
 
-    // p2 离桌
-    await p2!.getByTestId('lobby-stand').click();
-    await expect(p2!.getByTestId('lobby-sit')).toBeVisible();
+    // p2 离桌（点「观战」）
+    await p2!.getByTestId('identity-spectate').click();
+    await expect.poll(async () => role(p2!), { timeout: 10_000 }).toBe('spectator');
 
     // 空位出现，观战者可以上桌
     await expect
-      .poll(async () => spec!.getByTestId('lobby-sit').isEnabled(), { timeout: 10_000 })
+      .poll(async () => spec!.getByTestId('identity-sit').isEnabled(), { timeout: 10_000 })
       .toBe(true);
 
-    await spec!.getByTestId('lobby-sit').click();
+    await spec!.getByTestId('identity-sit').click();
 
     // 变成座位 2
     await expect.poll(async () => role(spec!), { timeout: 10_000 }).toBe('seat2');
-    // 上桌后按钮变成「离桌」
-    await expect(spec!.getByTestId('lobby-stand')).toBeVisible();
+    // 上桌后「上桌」变成当前状态（高亮），改点「观战」才能切回去
+    await expect(spec!.getByTestId('identity-spectate')).toBeEnabled();
 
     expect(server?.summary('rm-4')?.seat2).toBe('观众');
 
@@ -194,7 +195,7 @@ test.describe('房间机制', () => {
     for (const c of ctxs) await c.close();
   });
 
-  test('座位上的「离桌」按钮把自己转成观战', async ({ browser }) => {
+  test('点「观战」把自己从座位切成观战', async ({ browser }) => {
     await startServer();
     const ctx = await browser.newContext();
     const p = await ctx.newPage();
@@ -204,12 +205,14 @@ test.describe('房间机制', () => {
     await waitConnected(p);
 
     expect(await role(p)).toBe('seat1');
-    await expect(p.getByTestId('lobby-stand')).toBeVisible();
+    // 坐在座位上时：「上桌」是当前高亮状态，「观战」可点
+    await expect(p.getByTestId('identity-sit')).toBeDisabled();
+    await expect(p.getByTestId('identity-spectate')).toBeEnabled();
 
-    await p.getByTestId('lobby-stand').click();
+    await p.getByTestId('identity-spectate').click();
 
     await expect.poll(async () => role(p), { timeout: 10_000 }).toBe('spectator');
-    await expect(p.getByTestId('lobby-sit')).toBeVisible();
+    await expect(p.getByTestId('identity-sit')).toBeEnabled();
     await expect(p.locator('[data-testid="lobby"] [data-testid="spectator-badge"]')).toBeVisible();
 
     await ctx.close();
