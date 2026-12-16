@@ -19,6 +19,7 @@
     "test:all": "pnpm -r test && pnpm --filter @jiugong/web test:e2e",
     "verify:goal": "node scripts/verify-goal.mjs",
     "cocos:build": "node scripts/build-cocos.mjs",
-    "cocos:sync": "node scripts/sync-core.mjs"
+    "cocos:sync": "node scripts/sync-core.mjs",
+    "cocos:android": "node scripts/build-android.mjs"
   }
 }

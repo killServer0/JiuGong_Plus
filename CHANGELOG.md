@@ -174,6 +174,52 @@ Cocos 的 web 平台就是浏览器环境，天然支持。
 
 ---
 
+## [2.2.0] — 2026-12-16
+
+### 新增
+
+- **Cocos 版 AI 对手**（`apps/cocos/`）
+  - 复用 `packages/ai`，零改动
+  - 四档难度，AI 落子有 420ms 延迟让玩家看清
+  - 支持「自己指定 + 自己落子」连走两步的递归
+  - 5 项 AI 验收
+- **Android APK 打包**（`scripts/build-android.mjs`）
+  - 一键：Cocos 生成 Gradle 工程 + Gradle 编译 APK
+  - 产物 22.2 MB，arm64-v8a，minSdk 21
+  - 应用名「九宫 Plus」，包名 `com.jiugong.plus`
+  - 完整工具链安装指南见 `docs/ANDROID.md`
+
+### 修复
+
+- **`scripts/sync-core.mjs` 只替换本包名**：`ai` 包引用 `@jiugong/rules-core`
+  （另一个包），旧逻辑不换，构建报 `Module "@jiugong/rules-core" not found`。
+  改为全局包名映射 + 残留检查，现在同时同步 `core` 与 `ai`
+- **`apps/cocos/package.json` 的 name 是 `@jiugong/cocos`**：Cocos 直接把它写进
+  Gradle 的 `rootProject.name`，含 `/` 导致 `BUILD FAILED`。改为 `jiugong-cocos`
+
+### Android 打包踩过的四个坑
+
+| 现象 | 根因 | 解法 |
+|---|---|---|
+| `This option is required` | 没传 `packageName` | 构建参数里给 |
+| `Can't find the Android NDK/SDK path` | Cocos **不读** `ANDROID_HOME` | 显式传 `sdkPath` / `ndkPath` / `javaHome` |
+| `project name must not contain '/'` | `package.json` 的 name 带 `/` | 改为 `jiugong-cocos` |
+| Gradle 返回 `status=null` | Node 用 `cmd /c gradlew.bat` | 直接 `spawnSync(gradlew, { shell: true })` |
+
+### Cocos 版能力总览
+
+| 能力 | 状态 |
+|---|---|
+| 规则内核 | ✅ 已联通 |
+| 棋盘渲染 | ✅ 9 宫 + 81 格 + 棋子 + 强制宫高亮 |
+| 触屏操作 | ✅ 原生 pointerdown + Camera.worldToScreen |
+| 联机对战 | ✅ 房间 / 上桌 / 观战 / 座位切换 |
+| AI 对手 | ✅ 四档难度 |
+| Android APK | ✅ 可构建（22.2 MB） |
+| iOS | ⬜ 未做（需 macOS + Xcode） |
+
+---
+
 ## [Unreleased]
 
 ### 计划中
@@ -368,5 +414,6 @@ Cocos 的 web 平台就是浏览器环境，天然支持。
 | 1.9.0 | PWA（可安装 / 离线可用）/ 手机验收 | 587 |
 | 2.0.0 | Cocos Creator 宿主（可构建可运行） | 598 |
 | 2.1.0 | Cocos 版联机对战 | 603 |
+| 2.2.0 | Cocos 版 AI + Android APK | 608 |
 
-当前总计：**593 个自动测试 + 10 项 Cocos 验收 + 22 项冒烟检查**。
+当前总计：**593 个自动测试 + 15 项 Cocos 验收 + 22 项冒烟检查**。

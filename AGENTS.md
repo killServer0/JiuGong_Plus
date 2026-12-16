@@ -54,6 +54,10 @@
 | Cocos 坐标换算必须用 `Camera.worldToScreen()` | `worldPosition` 与 `visibleSize` 单位不同，混算会得出画布外的点 |
 | 联机委托返回 false 时必须回退本地执行 | 否则单机模式点击完全失效 |
 | 联机逻辑与 Web 版共用同一份 `OnlineClient` | 换渲染宿主不改网络逻辑 |
+| Cocos 打包 Android 必须显式传 sdkPath/ndkPath/javaHome | Cocos 不读 ANDROID_HOME 环境变量 |
+| `apps/cocos/package.json` 的 name 不能含 `/` | Cocos 直接写进 Gradle 的 rootProject.name |
+| Node 调 gradlew 要 `shell: true` 且不包 `cmd /c` | 否则拿不到退出码（status=null） |
+| Android 应用名改源模板的 strings.xml | `build/` 里的是生成物，每次覆盖 |
 | 测试全绿不等于测试有效 | `packages/rules-core/tests/mutation.test.ts`（8 变异）+ `apps/web/tests/e2e/effectiveness.spec.ts`（4 注入） |
 | 两份实现必须独立 | `packages/rules-core/tests/python_oracle.py` 不 import 仓库里的 Python 版 |
 | 改了内核必须同步跨语言差分 | `pnpm test:diff`（TS vs Python 逐手比对） |

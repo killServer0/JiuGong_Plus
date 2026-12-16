@@ -1,5 +1,5 @@
 {
-  "name": "@jiugong/cocos",
+  "name": "jiugong-cocos",
   "version": "0.0.1",
   "private": true,
   "description": "九宫 Plus · Cocos Creator 宿主（原生包 / 微信小游戏）",
@@ -10,7 +10,7 @@
   "scripts": {
     "sync-core": "node ../../scripts/sync-core.mjs",
     "build:web": "node ../../scripts/build-cocos.mjs web-mobile",
-    "build:android": "node ../../scripts/build-cocos.mjs android",
+    "build:android": "node ../../scripts/build-android.mjs",
     "test:build": "playwright test --config playwright.config.ts",
     "serve": "npx --yes http-server build/web-mobile -p 5300 -a 127.0.0.1"
   },
