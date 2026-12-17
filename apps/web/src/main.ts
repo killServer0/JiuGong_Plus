@@ -17,6 +17,13 @@ import type { Action } from '@jiugong/rules-core';
 import { DIFFICULTIES } from '@jiugong/ai';
 import type { Player } from '@jiugong/rules-core';
 
+/**
+ * 对局结束后停留多久再回房间（毫秒）。
+ *
+ * 太短：玩家看不清终局；太长：想立刻再开的人要干等。
+ */
+const GAME_OVER_RETURN_DELAY_MS = 1500;
+
 /** 默认联机服务器地址（控件已不显示，但归档与默认值要用） */
 const DEFAULT_SERVER_URL = 'ws://127.0.0.1:5181';
 
@@ -314,6 +321,7 @@ const controller = new GameController(boardHost, {
   onStateChange: () => {
     syncUndoButton();
     syncSeatButton();
+    syncGameOver();
   },
   onRoleChange: (role, downgraded) => {
     if (downgraded) {
@@ -601,6 +609,74 @@ let localRoom: LocalRoom | null = null;
  *   人机     → localRoom 非空
  *   联机     → 有 onlineClient 且收到过 stage
  */
+/**
+ * 一局打完后把房间退回「等待开始」。
+ *
+ * ## 为什么需要
+ *
+ * `LocalRoom` 的 `phase` 只有在「点开始」时才会变成 `playing`，
+ * 对局自然结束时没人把它改回 `waiting` —— 结果就是：
+ *
+ *   棋盘上出现「A 获胜」，但界面停在棋盘，房间回不去，
+ *   想再打一局只能退出重进。
+ *
+ * ## 两种模式的处理
+ *
+ *   本地双人 / 人机 → 把 `LocalRoom` 复位到 `waiting`，回到房间界面，
+ *                     两人（或你和 AI）已准备，可以立刻再开
+ *   联机            → 不动房间（服务器权威），只在棋盘上停留，
+ *                     由服务器 / 玩家决定下一步
+ *
+ * ## 为什么要等一小会儿
+ *
+ * 对局刚结束时立刻切回房间，玩家来不及看清「谁赢了」。
+ * 留 1.5 秒让终局状态可见，再回房间。
+ */
+let gameOverTimer: number | null = null;
+
+function syncGameOver(): void {
+  // 只处理本地房间 —— 联机由服务器管
+  if (!localRoom) {
+    if (gameOverTimer !== null) {
+      window.clearTimeout(gameOverTimer);
+      gameOverTimer = null;
+    }
+    return;
+  }
+
+  const status = controller.getState().status;
+  const finished = status !== 'playing';
+
+  if (!finished) {
+    // 还没结束（或已重开）—— 清掉待处理的回退
+    if (gameOverTimer !== null) {
+      window.clearTimeout(gameOverTimer);
+      gameOverTimer = null;
+    }
+    return;
+  }
+
+  // 已结束且还在 playing 阶段 → 安排回退（只安排一次）
+  if (localRoom.phase !== 'playing') return;
+  if (gameOverTimer !== null) return;
+
+  gameOverTimer = window.setTimeout(() => {
+    gameOverTimer = null;
+    if (!localRoom) return;
+    if (controller.getState().status === 'playing') return;
+    if (localRoom.phase !== 'playing') return;
+
+    /*
+     * 退回等待：`reset()` 会把准备状态也复位
+     * （本地双人 → 两人都准备；人机 → 只有 AI 准备），
+     * 正好是「可以立刻再开一局」的状态。
+     */
+    localRoom.reset();
+    syncScreen();
+    showNotice('本局结束 —— 可以再来一局');
+  }, GAME_OVER_RETURN_DELAY_MS);
+}
+
 /**
  * 退出按钮的文案与可见性。
  *
