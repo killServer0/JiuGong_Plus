@@ -292,9 +292,45 @@ export class GameView {
       btn.classList.toggle('jg-cell--forced', !choosing && legal.has(board));
       btn.classList.toggle('jg-cell--selectable', choosing && legal.has(board));
 
-      // 宫被占领 → 该宫所有格不可点
+      /*
+       * 可点判定。四个条件**缺一不可**：
+       *
+       *   1. 宫未被占领（已封死的宫不能再进）
+       *   2. 该格是空的（不能覆盖已有棋子）
+       *   3. 对局进行中（结束后不能继续落）
+       *   4. 若处于强制态，只能点 `forced` 那一宫
+       *
+       * ⚠️ 曾经只判了第 1 条 `btn.disabled = boardDead` ——
+       * 结果「必须进宫 1」时其它 8 宫照样能点，已落子的格子也能再点。
+       * 玩家点下去被服务器拒，界面还不给任何反馈，表现为「点了没反应」。
+       */
       const boardDead = owner !== 0;
-      btn.disabled = boardDead;
+      const occupied = value !== 0;
+      const over = isOver(state);
+
+      /*
+       * 可点判定分两种情况 —— 待指定 vs 正常落子。
+       *
+       * **待指定（choosing）**：点宫内的格子等于「选这个宫」。
+       *   所以只要求该宫还活着、对局没结束。
+       *   ⚠️ 不能套用落子那套规则（occupied / wrongBoard）——
+       *   否则待指定时会一个格子都点不动，玩家卡死。
+       *
+       * **正常落子**：四条缺一不可
+       *   1. 宫未占领
+       *   2. 格是空的
+       *   3. 对局进行中
+       *   4. 若强制态，只能进 forced 那宫
+       */
+      let disabled: boolean;
+      if (choosing) {
+        disabled = boardDead || over;
+      } else {
+        const wrongBoard = state.forced !== 0 && board !== state.forced;
+        disabled = boardDead || occupied || over || wrongBoard;
+      }
+
+      btn.disabled = disabled;
 
       const mark = btn.firstElementChild as HTMLSpanElement;
       mark.textContent = value === 1 ? '✕' : value === 2 ? '○' : '';
@@ -1201,6 +1237,21 @@ export class GameController {
     if (this.isSpectating()) return;
     if (!awaitingDesignation(this.state)) return;
     this.apply({ type: 'designate', player: this.state.chooser as Player, board });
+  }
+
+  /**
+   * 待指定阶段：指定一个宫（程序化入口）。
+   *
+   * 界面上是「点宫容器」触发的，但测试与无障碍场景需要一个不依赖 DOM 的通道。
+   * 校验与 `handleBoardClick` 一致 —— 观战者、非待指定阶段都拒绝。
+   */
+  designateBoard(player: Player, board: BoardIndex): void {
+    if (this.aiThinking) return;
+    if (this.isSpectating()) return;
+    if (!awaitingDesignation(this.state)) return;
+    // 只有该宫的占领者能指定
+    if (this.state.chooser !== player) return;
+    this.apply({ type: 'designate', player, board });
   }
 
   private apply(action: Action): void {

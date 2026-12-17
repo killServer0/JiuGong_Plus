@@ -358,6 +358,20 @@ export class OnlineClient {
     });
   }
 
+  /**
+   * 对局结束后回到房间（结算界面点「退出」时用）。
+   *
+   * 与 `disconnect()` 的区别：连接**不断开**，房间和座位都保留，
+   * 只是把阶段退回 waiting，双方可以直接再来一局。
+   */
+  backToRoom(): void {
+    this.send({
+      type: 'back-to-room',
+      roomId: this.roomId,
+      playerId: this.playerId,
+    });
+  }
+
   submit(action: Action): void {
     const seq = this.nextSeq;
     this.nextSeq++;

@@ -935,9 +935,37 @@ exitBtn.addEventListener('click', () => {
 
   /* ---------------- 联机 ---------------- */
   const stage = controller.getStage();
+  const client = controller.getOnlineClient();
+
   if (stage && stage.phase === 'playing') {
     /*
-     * 暂时退出：断开连接，房间留在服务器上。
+     * 联机退出分两种情况：
+     *
+     *   **对局已结束**（结算界面）→ 回房间，服务端把阶段退回 waiting，
+     *                                 双方还在座位上，可以直接再来一局
+     *   **对局进行中**            → 暂时退出，断开连接但房间保留 300 秒
+     *
+     * 用 `state.status` 判断而不是 `stage.phase`：
+     * 对局结束后服务端的 flow.phase 仍是 'playing'（棋盘还在显示终局），
+     * 真正「打完没打完」只有棋局状态知道。
+     */
+    const over = controller.getState().status !== 'playing';
+
+    if (over && client) {
+      /*
+       * 结算界面点退出 → 回房间。
+       *
+       * 只发消息**不断连接**：房间、座位都保留，服务端广播新的 seats 之后
+       * syncScreen() 会把界面切回房间（phase 变 waiting 了）。
+       */
+      client.backToRoom();
+      syncScreen();
+      showNotice('本局结束，已回到房间');
+      return;
+    }
+
+    /*
+     * 对局进行中：暂时退出，断开连接，房间留在服务器上。
      *
      * 注意**不要**调 controller.reset() —— 那会清掉本地对局状态，
      * 回来时虽然服务器会补发动作流，但界面会先闪一下空棋盘。
@@ -1191,6 +1219,10 @@ declare global {
       setSpectator: (on: boolean) => void;
       /* 房间流程（YGOMobile 式） */
       getPhase: () => string | null;
+      /** 待指定阶段：替占领者指定一个宫（测试与无障碍操作用） */
+      designate: (player: number, board: number) => void;
+      /** 对局结束后回房间（结算界面） */
+      backToRoom: () => void;
       getStage: () => unknown;
       setReady: (v: boolean) => void;
       startGame: () => void;
@@ -1227,6 +1259,19 @@ window.__jiugong = {
    * 只看 controller.getPhase() 会永远拿到 null。
    */
   getPhase: () => localRoom?.phase ?? controller.getPhase(),
+  /*
+   * 待指定阶段的指定权。
+   *
+   * 界面上是「点宫容器」，但测试与无障碍场景用 API 更稳 ——
+   * DOM 选择器会随布局变化失效。
+   */
+  designate: (player: number, board: number) => {
+    controller.designateBoard(player as Player, board as never);
+  },
+  backToRoom: () => {
+    controller.getOnlineClient()?.backToRoom();
+    syncScreen();
+  },
   getStage: () => localRoom?.toStage() ?? controller.getStage(),
   setReady: (v: boolean) => {
     if (localRoom) {

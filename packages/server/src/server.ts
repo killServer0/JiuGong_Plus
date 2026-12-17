@@ -34,7 +34,7 @@ import {
   type RoomStore,
 } from './store.js';
 import { actionsSince, createRoom, enterRoom, hasOnlineMembers, leaveSpectator, roomSummary, seatName, setOnline, sitDown, spectatorIds, spectatorNames, standUp, submitAction, type EnterIntent, type Role, type Room, seatOf } from './room.js';
-import { createFlow, setReady, startGame, submitHand, chooseSide, toStage } from './flow.js';
+import { createFlow, setReady, startGame, submitHand, chooseSide, backToWaiting, toStage } from './flow.js';
 
 /** 一个已连接的客户端 */
 interface Client {
@@ -1119,6 +1119,42 @@ export class GameServer {
 
         const seat = seatOf(room, existing.playerId);
         const r = chooseSide(room.flow, seat, msg.side);
+        if (!r.ok) {
+          this.send(existing, { type: 'error', message: r.reason });
+          return existing;
+        }
+
+        this.touchRoom(room);
+        this.broadcastSeats(room);
+        this.persistRoom(room);
+        return existing;
+      }
+
+      case 'back-to-room': {
+        /*
+         * 结算界面点「退出」→ 回房间。
+         *
+         * 前置：对局**已经结束**（`room.state.status !== 'playing'`）。
+         * 对局还在进行时不接受 —— 那属于「暂时退出」，走 leave。
+         *
+         * 与 leave 的关键区别：连接**不断开**，双方都还在房间里，
+         * 只是阶段退回 waiting，可以直接再来一局。
+         */
+        if (!existing) throw new Error('尚未加入房间');
+        const room = this.rooms.get(existing.roomId);
+        if (!room) throw new Error('房间不存在');
+
+        if (room.state.status === 'playing') {
+          this.send(existing, { type: 'error', message: '对局还没结束' });
+          return existing;
+        }
+
+        if (room.flow.phase !== 'playing') {
+          // 已经回过了 —— 幂等，不报错
+          return existing;
+        }
+
+        const r = backToWaiting(room.flow);
         if (!r.ok) {
           this.send(existing, { type: 'error', message: r.reason });
           return existing;

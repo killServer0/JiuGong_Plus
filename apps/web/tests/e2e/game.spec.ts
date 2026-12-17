@@ -130,11 +130,22 @@ test.describe('九宫 Plus · 浏览器验收', () => {
     await expect(page.getByTestId('status')).toContainText('必须进入宫 1');
     await page.screenshot({ path: join(SHOT_DIR, '03-first-move-routed.png'), fullPage: true });
 
-    // ---- 强制约束：B 不能落到别的宫 ----
-    await clickCell(page, 3, 3);
+    /*
+     * ---- 强制约束：B 不能落到别的宫 ----
+     *
+     * ⚠️ 语义从「点了被拒」改成「根本点不动」。
+     *
+     * 以前 UI 只按「宫是否被占领」决定 disabled，
+     * 强制态的其它 8 宫照样能点 —— 点下去被服务器拒，玩家看到的是
+     * 「点了没反应」。现在正确禁用了，测试要断言**禁用**而不是「点了被拒」。
+     */
+    await expect(page.getByTestId('cell-3-3'), '越宫落子应被禁用').toBeDisabled();
     state = await readState(page);
-    expect(state.moveCount, '越宫落子应被拒绝').toBe(1);
+    expect(state.moveCount, '步数不该变').toBe(1);
     expect(state.cells[2 * 9 + 2], '3-3 应仍为空').toBe(0);
+
+    // 强制宫内应当是**可点**的
+    await expect(page.getByTestId('cell-1-3'), '强制宫内的空格应可点').toBeEnabled();
 
     // ---- B 合法落子：宫 1 的格 3 ----
     await clickCell(page, 1, 3);

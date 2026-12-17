@@ -192,6 +192,21 @@ export type ClientMessage =
       readonly playerId: PlayerId;
       /** `'first'` = 我先手；`'second'` = 我后手 */
       readonly side: 'first' | 'second';
+    }
+  | {
+      /**
+       * 对局结束后回到房间（结算界面点「退出」时发）。
+       *
+       * 与「离开房间」的区别：
+       *   - `leave` 断开连接，房间可能被回收
+       *   - `back-to-room` **留在房间里**，只把阶段退回 waiting，
+       *     双方都还在座位上，可以直接再来一局
+       *
+       * 只在 `playing` 且对局已结束时有效。
+       */
+      readonly type: 'back-to-room';
+      readonly roomId: RoomId;
+      readonly playerId: PlayerId;
     };
 
 /* ------------------------------------------------------------------ *
@@ -441,6 +456,8 @@ export function isClientMessage(v: unknown): v is ClientMessage {
       const s = v['side'];
       return s === 'first' || s === 'second';
     }
+    case 'back-to-room':
+      return typeof v['roomId'] === 'string' && typeof v['playerId'] === 'string';
     default:
       return false;
   }
