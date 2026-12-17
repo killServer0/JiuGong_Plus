@@ -98,6 +98,23 @@ nameInput.setAttribute('aria-label', '玩家名');
 nameInput.value = '玩家' + Math.random().toString(36).slice(2, 6);
 nameInput.placeholder = '玩家名';
 
+/**
+ * 退出对局。
+ *
+ * 三种模式语义不同（需求明确要求）：
+ *
+ *   本地双人 / 人机 → **结束游戏**（这局作废，回加入表单）
+ *   联机            → **暂时退出**（断开连接，房间保留 300 秒等你回来）
+ *
+ * 按钮文案跟着模式变，让用户点之前就知道会发生什么。
+ */
+const exitBtn = document.createElement('button');
+exitBtn.id = 'exit-game';
+exitBtn.type = 'button';
+exitBtn.className = 'jg-btn jg-btn--exit';
+exitBtn.textContent = '退出对局';
+exitBtn.setAttribute('data-testid', 'exit-game');
+
 const restartBtn = document.createElement('button');
 restartBtn.id = 'restart';
 restartBtn.type = 'button';
@@ -196,6 +213,7 @@ replayFileInput.setAttribute('data-testid', 'replay-file-input');
  */
 controls.append(
   seatBtn,
+  exitBtn,
   restartBtn,
   undoBtn,
   exportBtn,
@@ -583,12 +601,43 @@ let localRoom: LocalRoom | null = null;
  *   人机     → localRoom 非空
  *   联机     → 有 onlineClient 且收到过 stage
  */
+/**
+ * 退出按钮的文案与可见性。
+ *
+ * 不同模式的「退出」后果不同，文案必须说清楚 ——
+ * 否则用户以为是「结束」，结果只是「暂时离开」，或者反过来。
+ */
+function syncExitButton(): void {
+  const online = controller.getMode() === 'online';
+  const stage = controller.getStage();
+  const playing = localRoom
+    ? localRoom.phase === 'playing'
+    : stage?.phase === 'playing';
+
+  // 只在**对局中**显示 —— 房间里已经有「离开」按钮了
+  exitBtn.style.display = playing ? '' : 'none';
+
+  if (!playing) return;
+
+  if (localRoom) {
+    exitBtn.textContent = '结束对局';
+    exitBtn.title = '本局作废，回到加入房间';
+  } else if (online) {
+    exitBtn.textContent = '暂时退出';
+    exitBtn.title = '房间保留 300 秒，期间可以回来接着打';
+  } else {
+    exitBtn.textContent = '结束对局';
+    exitBtn.title = '本局作废，回到加入房间';
+  }
+}
+
 function syncScreen(): void {
   /* ---------- 本地（双人 / 人机）---------- */
   if (localRoom) {
     if (localRoom.phase === 'playing') {
       showScreen('game');
       lobby?.setVisible(false);
+      syncExitButton();
       return;
     }
     showScreen('home');
@@ -672,6 +721,7 @@ function syncScreen(): void {
   /* 对局中：棋盘 */
   showScreen('game');
   lobby?.setVisible(false);
+  syncExitButton();
 }
 
 /** 切界面（同一时刻只有一个可见） */
@@ -680,6 +730,14 @@ function showScreen(which: 'home' | 'game'): void {
   screenHome.hidden = !home;
   screenGame.hidden = home;
   app!.dataset['screen'] = which;
+
+  /*
+   * 切界面时同步退出按钮。
+   *
+   * 挂在这里而不是 syncScreen 的每个 return 前面 ——
+   * 界面切换是唯一的收敛点，漏掉某个分支的概率最小。
+   */
+  syncExitButton();
 }
 
 // 初始同步
@@ -759,6 +817,71 @@ seatBtn.addEventListener('click', () => {
     client.sit();
     showNotice('正在上桌…');
   }
+});
+
+/**
+ * 退出对局。
+ *
+ * ## 三种模式，两种语义
+ *
+ * | 模式 | 语义 | 房间 |
+ * |---|---|---|
+ * | 本地双人 | **结束游戏** | 不存在房间，直接回表单 |
+ * | 人机 | **结束游戏** | 同上 |
+ * | 联机 | **暂时退出** | 房间保留 300 秒，期间可回来 |
+ *
+ * 「结束游戏」= 这局作废，成绩不保留，回加入表单重新开。
+ * 「暂时退出」= 只是人走了，房间和对局都还在服务器上，等你回来。
+ *
+ * ## 为什么联机不直接销毁房间
+ *
+ * 玩家可能只是断网、切后台、或者临时有事。直接销毁等于判负 ——
+ * 对手会莫名其妙赢一局。留 300 秒窗口，既给了回来的机会，
+ * 又不会让空房间永远占着内存。
+ */
+exitBtn.addEventListener('click', () => {
+  /* ---------------- 本地（双人 / 人机）---------------- */
+  if (localRoom) {
+    /*
+     * 结束游戏：清掉本地房间状态，回加入表单。
+     *
+     * 对局状态本身不销毁 —— 用户可能还想「导出对局」留档，
+     * 而且 controller.reset() 已经在「离开」路径里做过了。
+     * 这里只负责把界面切回表单。
+     */
+    localRoom = null;
+    parsed = null;
+    controller.disconnectOnline();
+    syncScreen();
+    showNotice('对局已结束');
+    return;
+  }
+
+  /* ---------------- 联机 ---------------- */
+  const stage = controller.getStage();
+  if (stage && stage.phase === 'playing') {
+    /*
+     * 暂时退出：断开连接，房间留在服务器上。
+     *
+     * 注意**不要**调 controller.reset() —— 那会清掉本地对局状态，
+     * 回来时虽然服务器会补发动作流，但界面会先闪一下空棋盘。
+     */
+    const roomId = readOptions().roomId;
+    controller.disconnectOnline();
+    localRoom = null;
+    parsed = null;
+    syncScreen();
+    showNotice(
+      `已暂时退出房间 ${roomId}，300 秒内回来可以接着打；超时房间关闭`,
+    );
+    return;
+  }
+
+  /* 其他情况（房间等待中 / 猜拳）—— 等同于「离开房间」 */
+  localRoom = null;
+  parsed = null;
+  controller.disconnectOnline();
+  syncScreen();
 });
 
 restartBtn.addEventListener('click', () => {

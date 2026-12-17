@@ -51,6 +51,13 @@ interface Client {
 /** 观战者上限默认值 */
 export const DEFAULT_MAX_SPECTATORS = 10;
 
+/**
+ * 空房保留时长：300 秒。
+ *
+ * 需求是「原房间最多等待 300 秒，之后房间关闭、游戏结束」。
+ */
+export const DEFAULT_EMPTY_TIMEOUT_MS = 300_000;
+
 export interface GameServerOptions {
   /** 房间存储。省略则不持久化（纯内存，等同于旧行为）。 */
   readonly store?: RoomStore | undefined;
@@ -62,6 +69,13 @@ export interface GameServerOptions {
   readonly maxArchived?: number | undefined;
   /** 房间空闲多久后回收（毫秒），默认 30 分钟；0 = 不回收 */
   readonly idleRoomMs?: number | undefined;
+  /**
+   * **房间所有人都离开后**保留多久（毫秒），默认 300 秒（5 分钟）；0 = 立即关闭。
+   *
+   * 这是「暂时退出」能回来的窗口：玩家中途退出，房间还等他 5 分钟，
+   * 期间回来能接着打；超时则房间关闭、对局作废。
+   */
+  readonly emptyTimeoutMs?: number | undefined;
   /** 单 IP 最大连接数，默认 30；0 = 不限 */
   readonly maxConnPerIp?: number | undefined;
   /**
@@ -94,8 +108,30 @@ export class GameServer {
   private readonly maxArchived: number;
   /** 房间最后活动时间（毫秒时间戳） */
   private readonly lastActivity = new Map<RoomId, number>();
+
+  /**
+   * 房间「变空」的时刻（最后一个在线成员离开时记下）。
+   *
+   * 与 `lastActivity` 的区别：
+   *   - `lastActivity` 每次任何活动都会刷新（用于旧的空闲判定）
+   *   - `emptySince` **只在房间从「有人」变成「没人」时**写入，有人回来就删
+   *
+   * 需求是「原房间最多等待 300 秒」——计时必须从**人走光**那一刻起算，
+   * 而不是从最后一次落子算起。否则打到一半有人掉线、几分钟后回来，
+   * 房间可能已经被回收了。
+   */
+  private readonly emptySince = new Map<RoomId, number>();
   /** 空闲多久后回收房间（0 = 不回收） */
   private readonly idleRoomMs: number;
+  /** 空房保留时长（毫秒） */
+  private readonly emptyTimeoutMs: number;
+  /**
+   * 已关闭的房间（roomId → 关闭时刻）。
+   *
+   * 客户端超时回来时用来区分「房间还在等你」和「已经关了」——
+   * 只说「房间不存在」无法区分拼错房间号和超时关闭。
+   */
+  private readonly closedRooms = new Map<RoomId, number>();
   /** 单个 IP 的最大连接数（0 = 不限） */
   private readonly maxConnPerIp: number;
   /** 是否信任反向代理的 X-Forwarded-For（默认否，防伪造） */
@@ -119,6 +155,7 @@ export class GameServer {
     this.maxSpectators = options.maxSpectators ?? DEFAULT_MAX_SPECTATORS;
     this.maxArchived = options.maxArchived ?? DEFAULT_MAX_ARCHIVED;
     this.idleRoomMs = options.idleRoomMs ?? 30 * 60_000; // 30 分钟
+    this.emptyTimeoutMs = options.emptyTimeoutMs ?? DEFAULT_EMPTY_TIMEOUT_MS;
     this.maxConnPerIp = options.maxConnPerIp ?? 30;
     this.trustProxy = options.trustProxy ?? false;
     this.webDir = options.webDir ?? null;
@@ -432,7 +469,16 @@ export class GameServer {
 
     // 回收空闲房间（每 5 分钟扫一次）
     if (this.idleRoomMs > 0) {
-      this.sweepTimer = setInterval(() => this.sweepIdleRooms(), 5 * 60_000);
+      /*
+       * 扫描间隔 10 秒。
+       *
+       * 原来是 5 分钟 —— 对「300 秒后关房」这个承诺太粗糙了：
+       * 空房可能在 300~600 秒之间才被回收，用户等 5 分钟回来发现房间还在，
+       * 再等一会儿又发现没了。10 秒足够让关闭时刻贴近 300 秒，代价可忽略
+       * （只是遍历内存里的房间 Map）。
+       */
+      const sweepEvery = Math.max(1_000, Math.min(10_000, this.emptyTimeoutMs / 10));
+      this.sweepTimer = setInterval(() => this.sweepIdleRooms(), sweepEvery);
       // 不阻止进程退出
       this.sweepTimer.unref?.();
     }
@@ -600,17 +646,41 @@ export class GameServer {
    */
   private touchRoom(room: Room): void {
     this.lastActivity.set(room.roomId, Date.now());
+
+    /*
+     * 维护「空房计时」：
+     *   有人在线 → 清掉计时（人回来了，房间继续等）
+     *   没人在线 → 首次发现空房时开始计时
+     *
+     * 这里不直接删除，交给 sweepEmptyRooms 判定 —— 让「什么时候回收」
+     * 只有一个决策点。
+     */
+    if (hasOnlineMembers(room)) {
+      this.emptySince.delete(room.roomId);
+    } else if (!this.emptySince.has(room.roomId)) {
+      this.emptySince.set(room.roomId, Date.now());
+    }
   }
 
   /**
-   * 回收空闲房间。
+   * 回收**空房**。
    *
-   * 判定条件（**同时满足**）：
-   *   1. 房间里没有在线成员
-   *   2. 距最后一次活动超过 idleMs
+   * ## 语义（按需求改过）
    *
-   * 为什么不能只看「有没有连接」：已结束的对局可能还有人在看归档，
-   * 但那是 HTTP 层的事；内存里的房间没人连就该回收。
+   * 房间在**所有人都离开之后**再保留 `emptyTimeoutMs`，到点关闭：
+   *
+   *   有人 → 计时清零，房间一直活着
+   *   走光 → 开始计时
+   *   到点 → 关闭房间（对局作废）
+   *   期间有人回来 → 计时取消，房间继续
+   *
+   * ## 为什么不用 lastActivity
+   *
+   * 旧实现按「最后一次活动」算，会有两个问题：
+   *   1. 下到一半有人掉线、几分钟后回来 —— 房间可能已被回收
+   *   2. 两个人在房间里干等，谁都没动作 —— 明明有人却被判空闲
+   *
+   * `emptySince` 从**人走光**那一刻起算，这两个问题都没有。
    *
    * 有存储时先落盘（已结束的进归档），再删内存 —— 数据不丢。
    */
@@ -619,21 +689,52 @@ export class GameServer {
     let removed = 0;
 
     for (const [roomId, room] of this.rooms) {
-      if (hasOnlineMembers(room)) continue;
+      // 还有人在线：不算空房，抹掉计时
+      if (hasOnlineMembers(room)) {
+        this.emptySince.delete(roomId);
+        continue;
+      }
 
-      const last = this.lastActivity.get(roomId) ?? 0;
-      if (now - last < this.idleRoomMs) continue;
+      // 首次发现空房：开始计时，本轮不回收
+      const since = this.emptySince.get(roomId);
+      if (since === undefined) {
+        this.emptySince.set(roomId, now);
+        continue;
+      }
 
-      // 落盘后再删（有存储的话）
+      if (now - since < this.emptyTimeoutMs) continue;
+
+      // 到点：落盘 → 关闭
       this.persistRoom(room);
       this.rooms.delete(roomId);
       this.lastActivity.delete(roomId);
+      this.emptySince.delete(roomId);
+      this.closedRooms.set(roomId, now);
       removed++;
     }
 
     if (removed > 0) {
-      console.log(`[room] 回收 ${removed} 个空闲房间（当前 ${this.rooms.size} 个）`);
+      console.log(
+        `[room] 关闭 ${removed} 个空房（超过 ${Math.round(this.emptyTimeoutMs / 1000)} 秒无人）· 当前 ${this.rooms.size} 个`,
+      );
     }
+  }
+
+  /**
+   * 查询房间状态（客户端「离开后还能不能回来」用）。
+   *
+   * @returns 房间存在时返回剩余保留秒数；已关闭或不存在返回 null
+   */
+  roomRemainMs(roomId: RoomId): number | null {
+    const room = this.rooms.get(roomId);
+    if (!room) return null;
+
+    if (hasOnlineMembers(room)) return this.emptyTimeoutMs;
+
+    const since = this.emptySince.get(roomId);
+    if (since === undefined) return this.emptyTimeoutMs;
+
+    return Math.max(0, this.emptyTimeoutMs - (Date.now() - since));
   }
 
   private send(client: Client, message: ServerMessage): void {

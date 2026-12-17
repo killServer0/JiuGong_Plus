@@ -3,7 +3,7 @@ import { defineConfig, devices } from '@playwright/test';
 /** 身份切换（上桌 ⇄ 观战）验收 */
 export default defineConfig({
   testDir: './tests/e2e',
-  testMatch: ['identity.spec.ts', 'lock.spec.ts', 'aiwin.spec.ts'],
+  testMatch: ['identity.spec.ts', 'lock.spec.ts', 'aiwin.spec.ts', 'exit.spec.ts'],
   fullyParallel: false,
   workers: 1,
   retries: 0,
