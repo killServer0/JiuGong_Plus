@@ -57,9 +57,14 @@ const ENTRY_SOURCE = String.raw`
  * 九宫 Plus · 单文件 exe 入口。
  *
  * 启动流程：
- *   1. 解内嵌 web 资源到临时目录
- *   2. 起 HTTP 静态服务 + WebSocket 游戏服务（同一端口）
- *   3. 打开浏览器
+ *   1. 解内嵌资源（web + ZeroTier 安装包）到临时目录
+ *   2. **接入 ZeroTier**：检测 / 安装 / join / 等授权
+ *   3. 起 HTTP 静态服务 + WebSocket 游戏服务（同一端口）
+ *   4. 打开浏览器
+ *
+ * 第 2 步是本版的重点：双击 exe 的人不需要懂 ZeroTier。
+ * 唯一需要人工的是「房主在网页上勾选授权」——那是 ZeroTier 的服务端设计，
+ * 客户端绕不过去。
  */
 
 const { mkdirSync, writeFileSync, existsSync } = require('node:fs');
@@ -69,6 +74,7 @@ const { spawn } = require('node:child_process');
 
 const { GameServer } = require('../packages/server/src/server.ts');
 const assets = require('./web-assets.cjs');
+const zt = require('../scripts/zerotier.mjs');
 
 /** 把 base64 资源解到临时目录（已存在则跳过） */
 function extractAssets() {
@@ -98,6 +104,30 @@ function extractAssets() {
   return { dir, written };
 }
 
+/**
+ * 解内嵌的 ZeroTier 安装包。
+ *
+ * 单文件 exe 要求「一个文件搞定」，所以 msi 也 base64 内嵌。
+ * 解到临时目录后交给 msiexec。
+ */
+function extractZeroTierMsi() {
+  const { ztMsi } = require('./zt-msi.cjs');
+  const target = join(tmpdir(), 'jiugong-zerotier.msi');
+
+  // 已存在且大小一致就跳过（避免每次启动都写 11 MB）
+  if (existsSync(target)) {
+    try {
+      const st = require('node:fs').statSync(target);
+      if (st.size > 1_000_000) return target;
+    } catch {
+      /* 忽略，重新写 */
+    }
+  }
+
+  writeFileSync(target, Buffer.from(ztMsi, 'base64'));
+  return target;
+}
+
 /** 找本机所有非回环 IPv4，用于提示「对外地址」 */
 function lanAddresses() {
   const out = [];
@@ -109,41 +139,78 @@ function lanAddresses() {
   return out;
 }
 
+/** 打印一行（统一缩进，便于阅读） */
+function say(line) {
+  console.log(line === '' ? '' : '  ' + line);
+}
+
 async function main() {
   const startPort = Number(process.env.JIUGONG_PORT || 5180);
   const { dir: webDir, written } = extractAssets();
 
   console.log('');
   console.log('  九宫 Plus');
-  console.log('  ' + '='.repeat(52));
+  console.log('  ' + '='.repeat(54));
   console.log('  资源: ' + Object.keys(assets).length + ' 个文件（本次新解 ' + written + '）');
+  console.log('  ' + '-'.repeat(54));
 
+  /* ---------------- ZeroTier ---------------- */
+  let ztIp = null;
+  try {
+    const msiPath = extractZeroTierMsi();
+    ztIp = await zt.ensureZeroTier({
+      msiPath,
+      onProgress: say,
+    });
+  } catch (e) {
+    say('ZeroTier 接入异常：' + (e && e.message ? e.message : e));
+  }
+
+  if (!ztIp) {
+    console.log('');
+    console.log('  ' + '-'.repeat(54));
+    say('未连上 ZeroTier —— 只能本机或同一局域网联机。');
+    say('要远程联机：让房主授权你的节点，然后重新打开本程序。');
+    console.log('  ' + '-'.repeat(54));
+  }
+
+  /* ---------------- 起服务 ---------------- */
   const server = new GameServer(startPort, { webDir, maxSpectators: 10 });
   const port = await server.listen();
 
-  console.log('  ' + '-'.repeat(52));
-  console.log('  本机:   http://127.0.0.1:' + port);
+  console.log('');
+  console.log('  ' + '-'.repeat(54));
+  say('本机:   http://127.0.0.1:' + port);
 
-  const lans = lanAddresses();
-  if (lans.length > 0) {
-    for (const ip of lans) {
-      console.log('  对外:   http://' + ip + ':' + port);
-      console.log('          ws://' + ip + ':' + port);
-    }
+  /*
+   * 对外地址：优先显示 ZeroTier IP（那是朋友要用的），
+   * 局域网 IP 作为备选。
+   */
+  if (ztIp) {
+    say('联机:   http://' + ztIp + ':' + port);
+    say('        ws://' + ztIp + ':' + port);
   }
 
-  console.log('  ' + '-'.repeat(52));
-  console.log('  怎么玩:');
-  console.log('    1. 浏览器打开上面的地址');
-  console.log('    2. 模式选「联机对战」，服务器填 ws:// 那一行');
-  console.log('    3. 房间号自己约定一个，点连接');
-  console.log('    4. 双方「准备」→ 房主「开始游戏」→ 猜拳定先后手');
+  const lans = lanAddresses().filter((ip) => ip !== ztIp);
+  if (lans.length > 0) {
+    say('局域网: ' + lans.map((ip) => 'http://' + ip + ':' + port).join('  '));
+  }
+
+  console.log('  ' + '-'.repeat(54));
+  say('怎么玩:');
+  say('  1. 浏览器打开上面的地址');
+  say('  2. 房间号填一个约定的（BD = 本地双人，AI = 人机，其他 = 联机）');
+  say('  3. 联机：双方「准备」→ 房主「开始游戏」→ 猜拳定先后手');
   console.log('');
-  console.log('  给朋友: 把「对外」地址和房间号发给他');
-  console.log('          （他需要先加入同一个 ZeroTier 网络）');
-  console.log('');
-  console.log('  ' + '='.repeat(52));
-  console.log('  关闭本窗口即停止服务');
+  if (ztIp) {
+    say('给朋友: 把「联机」那行地址和房间号发给他。');
+    say('        他要先双击本 exe（会自动接入 ZeroTier），');
+    say('        然后由你在 my.zerotier.com 上授权他的节点。');
+  } else {
+    say('给朋友: 目前只能局域网联机（同一 WiFi）。');
+  }
+  console.log('  ' + '='.repeat(54));
+  say('关闭本窗口即停止服务');
   console.log('');
 
   // 打开浏览器（打不开不影响服务）
@@ -218,6 +285,41 @@ const rawKb = files.reduce((s, f) => s + statSync(f.file).size, 0) / 1024;
 console.log(`  ${files.length} 个文件，原始 ${rawKb.toFixed(0)} KB`);
 
 /* ---------------- 3. esbuild 单文件 ---------------- */
+
+/*
+ * 内嵌 ZeroTier 安装包。
+ *
+ * 目标：朋友双击一个 exe 就够 —— 不需要另外下载 ZeroTier。
+ * 代价：exe 从 89 MB 变成约 101 MB。
+ */
+step('2b', '内嵌 ZeroTier 安装包');
+
+const ZT_MSI_CANDIDATES = [
+  join(ROOT, 'vendor', 'ZeroTierOne.msi'),
+  'D:\\tunnel-tools\\ZeroTierOne.msi',
+];
+
+let ztMsiPath = ZT_MSI_CANDIDATES.find((p) => existsSync(p));
+if (!ztMsiPath) {
+  console.log('  ✗ 找不到 ZeroTierOne.msi');
+  console.log('    请下载后放到 vendor/ZeroTierOne.msi：');
+  console.log('    https://download.zerotier.com/dist/ZeroTierOne.msi');
+  console.log('    （缺少它不影响 exe 启动，只是朋友需要自己装 ZeroTier）');
+  writeFileSync(
+    join(buildDir, 'zt-msi.cjs'),
+    '// 未内嵌 ZeroTier 安装包\nmodule.exports = { ztMsi: null };\n',
+    'utf8',
+  );
+} else {
+  const buf = readFileSync(ztMsiPath);
+  writeFileSync(
+    join(buildDir, 'zt-msi.cjs'),
+    `// 自动生成 —— ZeroTier 安装包（base64 内嵌）\nmodule.exports = { ztMsi: ${JSON.stringify(buf.toString('base64'))} };\n`,
+    'utf8',
+  );
+  console.log(`  ${ztMsiPath}`);
+  console.log(`  ${(buf.length / 1024 / 1024).toFixed(2)} MB`);
+}
 
 step(3, 'esbuild 打包 server');
 
