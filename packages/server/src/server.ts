@@ -23,7 +23,7 @@ import {
   type RoomStage,
 } from '@jiugong/protocol';
 import type { Player } from '@jiugong/rules-core';
-import { RECORD_FORMAT_VERSION, RULES_VERSION } from '@jiugong/rules-core';
+import { RECORD_FORMAT_VERSION, RULES_VERSION, isOver } from '@jiugong/rules-core';
 import { createInitialState, replayToFinal } from '@jiugong/rules-core';
 import { parseFilter, parseSort, queryArchives } from './query.js';
 import {
@@ -34,7 +34,7 @@ import {
   type RoomStore,
 } from './store.js';
 import { actionsSince, createRoom, enterRoom, hasOnlineMembers, leaveSpectator, roomSummary, seatName, setOnline, sitDown, spectatorIds, spectatorNames, standUp, submitAction, type EnterIntent, type Role, type Room, seatOf } from './room.js';
-import { createFlow, setReady, startGame, submitHand, chooseSide, backToWaiting, toStage } from './flow.js';
+import { createFlow, setReady, startGame, submitHand, chooseSide, toStage } from './flow.js';
 
 /** 一个已连接的客户端 */
 interface Client {
@@ -1022,6 +1022,32 @@ export class GameServer {
           actions: [result.action],
           snapshot: room.state,
         });
+
+        /*
+         * 对局结束 → **房间立即解散**。
+         *
+         * 顺序很重要：先广播终局，再删房间。
+         * 反过来的话客户端收不到「谁赢了」这一手，直接停在旧局面上。
+         *
+         * ## 为什么立即解散而不是等人走光
+         *
+         * 结算界面出现的那一刻，这一局就结束了 —— 房间存在的意义（承载这局）
+         * 已经消失。即便还有人停在结算界面看结果，房间也不再需要：
+         *   - 大家退出后统一回「输入房间号」页面
+         *   - 想再打一局就重新输房间号
+         *
+         * 这避免了「有人在结算页挂着，房间一直不回收」的情况。
+         *
+         * 落盘在此之前已经做过（persistRoom），存档不会丢。
+         */
+        if (isOver(room.state)) {
+          this.rooms.delete(room.roomId);
+          this.lastActivity.delete(room.roomId);
+          this.emptySince.delete(room.roomId);
+          this.closedRooms.set(room.roomId, Date.now());
+          console.log(`[room] 对局结束，解散房间 ${room.roomId}`);
+        }
+
         return existing;
       }
 
@@ -1119,42 +1145,6 @@ export class GameServer {
 
         const seat = seatOf(room, existing.playerId);
         const r = chooseSide(room.flow, seat, msg.side);
-        if (!r.ok) {
-          this.send(existing, { type: 'error', message: r.reason });
-          return existing;
-        }
-
-        this.touchRoom(room);
-        this.broadcastSeats(room);
-        this.persistRoom(room);
-        return existing;
-      }
-
-      case 'back-to-room': {
-        /*
-         * 结算界面点「退出」→ 回房间。
-         *
-         * 前置：对局**已经结束**（`room.state.status !== 'playing'`）。
-         * 对局还在进行时不接受 —— 那属于「暂时退出」，走 leave。
-         *
-         * 与 leave 的关键区别：连接**不断开**，双方都还在房间里，
-         * 只是阶段退回 waiting，可以直接再来一局。
-         */
-        if (!existing) throw new Error('尚未加入房间');
-        const room = this.rooms.get(existing.roomId);
-        if (!room) throw new Error('房间不存在');
-
-        if (room.state.status === 'playing') {
-          this.send(existing, { type: 'error', message: '对局还没结束' });
-          return existing;
-        }
-
-        if (room.flow.phase !== 'playing') {
-          // 已经回过了 —— 幂等，不报错
-          return existing;
-        }
-
-        const r = backToWaiting(room.flow);
         if (!r.ok) {
           this.send(existing, { type: 'error', message: r.reason });
           return existing;

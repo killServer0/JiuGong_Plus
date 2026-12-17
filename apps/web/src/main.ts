@@ -935,32 +935,34 @@ exitBtn.addEventListener('click', () => {
 
   /* ---------------- 联机 ---------------- */
   const stage = controller.getStage();
-  const client = controller.getOnlineClient();
 
   if (stage && stage.phase === 'playing') {
     /*
      * 联机退出分两种情况：
      *
-     *   **对局已结束**（结算界面）→ 回房间，服务端把阶段退回 waiting，
-     *                                 双方还在座位上，可以直接再来一局
-     *   **对局进行中**            → 暂时退出，断开连接但房间保留 300 秒
+     *   **对局已结束**（结算界面）→ 回**输入房间号**页面。
+     *       房间在对局结束那一刻已经由服务端解散了（`isOver` 时删房间），
+     *       所以这里只是断开连接、回加入表单。想再打就重新输房间号。
+     *
+     *   **对局进行中**            → 暂时退出，断开连接但房间保留 300 秒。
      *
      * 用 `state.status` 判断而不是 `stage.phase`：
-     * 对局结束后服务端的 flow.phase 仍是 'playing'（棋盘还在显示终局），
-     * 真正「打完没打完」只有棋局状态知道。
+     * 对局结束后服务端的房间已没了，但客户端本地仍持有终局快照。
      */
     const over = controller.getState().status !== 'playing';
 
-    if (over && client) {
+    if (over) {
       /*
-       * 结算界面点退出 → 回房间。
+       * 结算界面退出 → 回加入表单。
        *
-       * 只发消息**不断连接**：房间、座位都保留，服务端广播新的 seats 之后
-       * syncScreen() 会把界面切回房间（phase 变 waiting 了）。
+       * 房间已解散，不存在「回房间再来一局」这条路 ——
+       * 双方都退出后统一回到输入房间号的页面。
        */
-      client.backToRoom();
+      controller.disconnectOnline();
+      localRoom = null;
+      parsed = null;
       syncScreen();
-      showNotice('本局结束，已回到房间');
+      showNotice('本局结束 —— 输入房间号可以再来一局');
       return;
     }
 
@@ -1221,8 +1223,6 @@ declare global {
       getPhase: () => string | null;
       /** 待指定阶段：替占领者指定一个宫（测试与无障碍操作用） */
       designate: (player: number, board: number) => void;
-      /** 对局结束后回房间（结算界面） */
-      backToRoom: () => void;
       getStage: () => unknown;
       setReady: (v: boolean) => void;
       startGame: () => void;
@@ -1267,10 +1267,6 @@ window.__jiugong = {
    */
   designate: (player: number, board: number) => {
     controller.designateBoard(player as Player, board as never);
-  },
-  backToRoom: () => {
-    controller.getOnlineClient()?.backToRoom();
-    syncScreen();
   },
   getStage: () => localRoom?.toStage() ?? controller.getStage(),
   setReady: (v: boolean) => {

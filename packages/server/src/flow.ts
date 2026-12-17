@@ -206,41 +206,6 @@ export function chooseSide(
 }
 
 /**
- * 一局打完后，把房间退回「等待开始」。
- *
- * ## 为什么需要
- *
- * 对局自然结束时 `phase` 还是 `playing` —— 界面停在棋盘（结算界面）。
- * 玩家点「退出」后应该回到房间，而不是被踢回加入表单：
- * 两个人刚打完，最自然的下一步是「再来一局」。
- *
- * ## 与 onSeatChange / onLeave 的区别
- *
- * 那两者是**被动**回退（有人换座、有人走了）。
- * 这个是**主动**的：对局正常结束，双方都还在，只是要把房间复位。
- *
- * ## 只复位阶段，不动座位与观战
- *
- * 座位、观战名册保持不变 —— 下一局还是这批人。
- * 准备状态清零（要重新确认「我准备好了」）。
- */
-export function backToWaiting(flow: RoomFlow): { ok: true } | { ok: false; reason: string } {
-  if (flow.phase !== 'playing') {
-    return { ok: false, reason: '当前不在对局中' };
-  }
-
-  flow.phase = 'waiting';
-  flow.seat1Ready = false;
-  flow.seat2Ready = false;
-  flow.seat1Hand = null;
-  flow.seat2Hand = null;
-  flow.rpsWinner = null;
-  flow.rpsDraw = false;
-  flow.firstPlayer = null;
-  return { ok: true };
-}
-
-/**
  * 有人离开房间时的处理。
  *
  * 三种情况：
