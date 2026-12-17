@@ -110,6 +110,10 @@ body {
   border-radius: 4px;
   min-width: 0;
   min-height: 0;
+  /*
+   * 不设 padding —— 标签用负 top 移出容器，不占内部空间。
+   * 设 padding 会把 3×3 格子挤小，反而让格子与标签更容易重叠。
+   */
 }
 
 .jg-sub--a {
@@ -149,8 +153,17 @@ body {
  */
 .jg-sub-label {
   position: absolute;
-  bottom: -12px;
-  left: 2px;
+  /*
+   * 标签贴在宫的**外侧上方**，不压格子。
+   *
+   * 原来写的是 top: 0，标签直接盖在格 7/8/9 那一行上 ——
+   * 棋盘缩小时会压住格子，既难看也容易误点。
+   *
+   * 现在移到容器外：`top: -13px` 配合 line-height:1 与字号 11px，
+   * 正好落在宫与宫之间的空隙里。
+   */
+  top: -13px;
+  left: 0;
   font-size: 11px;
   line-height: 1;
   color: var(--jg-muted);
@@ -160,6 +173,19 @@ body {
   padding: 1px 3px;
   border-radius: 3px;
   z-index: 2;
+}
+
+/*
+ * 棋盘第一行（宫 7/8/9）的标签没有上方空隙可用，
+ * 让它们留在宫内顶部 —— 但仍然不压格子：靠右对齐到宫边界。
+ */
+.jg-sub[data-board='7'] > .jg-sub-label,
+.jg-sub[data-board='8'] > .jg-sub-label,
+.jg-sub[data-board='9'] > .jg-sub-label {
+  top: 0;
+  left: auto;
+  right: 0;
+  transform: translateY(-100%);
 }
 
 .jg-sub--a .jg-sub-label {

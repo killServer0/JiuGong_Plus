@@ -76,10 +76,69 @@ export function decodeCellIndex(index: number): { board: BoardIndex; cell: CellI
  * 初始状态
  * ------------------------------------------------------------------ */
 
-export function createInitialState(rngState = 0x9e3779b9): GameState {
+/**
+ * 开局预置（handicap）。
+ *
+ * 用于「AI 天生占有某格」这类让子局 —— 该格从一开始就属于指定方，
+ * **不算一步棋**（`moveCount` 仍为 0、`turn` 不变）。
+ *
+ * 为什么不走「让 AI 先落一手」：
+ * 那样会让 AI 白得一步先手，与「猜拳定先后」冲突。
+ * 预置是「局面初始化」，与走子顺序无关。
+ */
+export interface OpeningSetup {
+  /**
+   * 预置的棋子：宫 → 格 → 归属方。
+   *
+   * 目前只用于单格让子（如中心宫中心格），但结构上支持多格。
+   */
+  readonly presets?: readonly { readonly board: BoardIndex; readonly cell: CellIndex; readonly owner: Player }[];
+}
+
+/**
+ * 创建初始局面。
+ *
+ * @param rngState 随机数种子（确定性重放用，不要随手改）
+ * @param setup    开局预置（让子局）。省略即标准空盘。
+ */
+export function createInitialState(rngState = 0x9e3779b9, setup?: OpeningSetup): GameState {
+  /*
+   * 先在**可变数组**上做预置，最后一次性给只读的 GameState ——
+   * GameState.cells / owners 是 readonly（状态不可变约定），
+   * 但构造过程中需要写，所以先建普通数组。
+   */
+  const cells = new Array<number>(81).fill(0);
+  const owners = new Array<number>(9).fill(0);
+
+  /*
+   * 应用预置。
+   *
+   * ⚠️ 只改 cells，**不动** turn / moveCount / firstMoveDone ——
+   * 预置是「棋盘上本来就有这颗子」，不是「有人走过一步」。
+   * 否则 AI#4 会让 AI 白得一手，与猜拳定先后冲突。
+   */
+  for (const p of setup?.presets ?? []) {
+    cells[cellIndex(p.board, p.cell)] = p.owner;
+  }
+
+  /*
+   * 预置后检查是否已有一方在某宫连成线。
+   *
+   * 单格让子（中心格）不可能连成线，但多格让子的配置有可能，
+   * 这时该宫应直接判给那一方 —— 与正常落子后的判定保持一致。
+   */
+  for (let b = 1; b <= 9; b++) {
+    for (const player of [1, 2] as const) {
+      const won = CELL_LINES.some((line) =>
+        line.every((c) => cells[cellIndex(b as BoardIndex, c)] === player),
+      );
+      if (won) owners[b - 1] = player;
+    }
+  }
+
   return {
-    cells: new Array<number>(81).fill(0),
-    owners: new Array<number>(9).fill(0),
+    cells,
+    owners,
     turn: 1,
     forced: 0,
     chooser: 0,
@@ -89,6 +148,11 @@ export function createInitialState(rngState = 0x9e3779b9): GameState {
     moveCount: 0,
     rngState,
   };
+}
+
+/** 中心宫中心格的让子配置（AI#4 及以上用） */
+export function centerHandicap(owner: Player): OpeningSetup {
+  return { presets: [{ board: 5 as BoardIndex, cell: 5 as CellIndex, owner }] };
 }
 
 /* ------------------------------------------------------------------ *

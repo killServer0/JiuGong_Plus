@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { enterLocalGame, enterAiGame } from './enter.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -59,13 +60,14 @@ test.beforeAll(() => {
 test.describe('悔棋', () => {
   test('开局时悔棋按钮不可用', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     await expect(page.getByTestId('undo')).toBeDisabled();
   });
 
   test('走一步后可悔棋，撤销后棋盘还原', async ({ page }) => {
     const errors = watchConsole(page);
     await page.goto('/');
-
+    await enterLocalGame(page);
     await page.getByTestId('cell-1-1').click();
     expect(await actionCount(page)).toBe(1);
     await expect(page.getByTestId('undo')).toBeEnabled();
@@ -86,6 +88,7 @@ test.describe('悔棋', () => {
 
   test('连走三步后逐步撤销，每步都与「少走一步」一致', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     await playThree(page);
     expect(await actionCount(page)).toBe(3);
 
@@ -100,6 +103,7 @@ test.describe('悔棋', () => {
 
   test('悔棋后可以继续下棋，历史接续正确', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     await playThree(page);
 
     await page.getByTestId('undo').click();
@@ -116,6 +120,7 @@ test.describe('悔棋', () => {
 
   test('悔棋后再导出，存档只含剩余动作', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     await playThree(page);
     await page.getByTestId('undo').click();
 
@@ -129,6 +134,7 @@ test.describe('悔棋', () => {
 
   test('悔棋后导入存档，导入的存档覆盖历史', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     await playThree(page);
 
     const json3 = await page.evaluate(() => {
@@ -150,8 +156,8 @@ test.describe('悔棋', () => {
 
   test('联机模式下不能悔棋', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     // 切到联机模式（没有服务器，连不上也无所谓 —— 只验证按钮状态逻辑）
-    await page.getByTestId('mode-select').selectOption('online');
     await page.waitForTimeout(300);
 
     const canUndo = await page.evaluate(() => {
@@ -163,9 +169,15 @@ test.describe('悔棋', () => {
   });
 
   test('人机模式悔棋会同时撤掉 AI 的应手', async ({ page }) => {
+    /*
+     * 人机 = AI 房间（房间号驱动）。
+     *
+     * 不能先进 BD 房间再填 AI —— BD 一进去就开了本地双人局，
+     * 再填房间号只会切到另一个房间，前面那局白开。
+     * 直接用 enterAiGame 一步到位（含准备→开始→猜拳→选先手）。
+     */
     await page.goto('/');
-    await page.getByTestId('mode-select').selectOption('pve');
-    await page.getByTestId('difficulty-select').selectOption('easy');
+    await enterAiGame(page, 'AI#0', true);
 
     // 玩家走一步，AI 应手
     await page.getByTestId('cell-1-1').click();
@@ -185,7 +197,7 @@ test.describe('悔棋', () => {
 
   test('对局结束后仍可悔棋回到可继续的局面', async ({ page }) => {
     await page.goto('/');
-
+    await enterLocalGame(page);
     // 构造一个能快速结束的局面比较麻烦，这里退一步：
     // 只验证「悔棋不因 status 而报错」
     await page.getByTestId('cell-1-1').click();
@@ -198,6 +210,7 @@ test.describe('悔棋', () => {
 
   test('悔棋与导出/导入组合：撤销 → 导出 → 重置 → 导入，局面一致', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     await playThree(page);
     await page.getByTestId('undo').click();
 
@@ -221,6 +234,7 @@ test.describe('悔棋', () => {
 
   test('悔棋后走子记录同步更新（不能留下已撤销的棋子记录）', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     await playThree(page);
 
     // 3 步应当有 3 条 move 记录（另有 force 记录，用 event 属性筛选）
@@ -244,6 +258,7 @@ test.describe('悔棋', () => {
 
   test('重置后走子记录清空', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     await playThree(page);
 
     await page.getByTestId('restart').click();
@@ -254,6 +269,7 @@ test.describe('悔棋', () => {
 
   test('导入存档后走子记录与存档一致', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     await playThree(page);
     const json = await page.evaluate(() => {
       const w = window as unknown as { __jiugong: { exportGame: () => string } };

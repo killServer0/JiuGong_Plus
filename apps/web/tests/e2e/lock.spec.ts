@@ -14,7 +14,6 @@ const BASE = process.env['LOCK_URL'] ?? 'http://127.0.0.1:5180';
 const WS = 'ws://127.0.0.1:5181';
 
 async function enter(page: Page, room: string, name: string, spectate = false): Promise<void> {
-  await page.getByTestId('mode-select').selectOption('online');
   await page.waitForTimeout(300);
   await page.getByTestId('join-submit').waitFor({ state: 'visible', timeout: 10_000 });
   await page.getByTestId('join-server').fill(WS);

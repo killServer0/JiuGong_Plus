@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { enterLocalGame } from './enter.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -44,6 +45,7 @@ test.beforeAll(() => {
 test.describe('对局回放', () => {
   test('空对局时提示无法回放', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     await page.getByTestId('replay-open').click();
 
     // 不应打开面板
@@ -54,6 +56,7 @@ test.describe('对局回放', () => {
   test('打开回放：棋盘只读，对局区隐藏', async ({ page }) => {
     const errors = watchConsole(page);
     await page.goto('/');
+    await enterLocalGame(page);
     await playThree(page);
 
     await openReplay(page);
@@ -73,6 +76,7 @@ test.describe('对局回放', () => {
 
   test('开局帧棋盘为空', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     await playThree(page);
     await openReplay(page);
 
@@ -87,6 +91,7 @@ test.describe('对局回放', () => {
 
   test('逐步前进：每一步的子与真实对局一致', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     await playThree(page);
     await openReplay(page);
 
@@ -111,6 +116,7 @@ test.describe('对局回放', () => {
 
   test('上一步回退：撤销显示的棋子', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     await playThree(page);
     await openReplay(page);
 
@@ -126,6 +132,7 @@ test.describe('对局回放', () => {
 
   test('跳到开局 / 跳到末尾', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     await playThree(page);
     await openReplay(page);
 
@@ -139,6 +146,7 @@ test.describe('对局回放', () => {
 
   test('进度条拖动跳到指定步', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     await playThree(page);
     await openReplay(page);
 
@@ -154,6 +162,7 @@ test.describe('对局回放', () => {
 
   test('边界：开局时上一步禁用，末尾时下一步禁用', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     await playThree(page);
     await openReplay(page);
 
@@ -165,6 +174,7 @@ test.describe('对局回放', () => {
 
   test('播放会自动前进并停在末尾', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     await playThree(page);
     await openReplay(page);
 
@@ -186,6 +196,7 @@ test.describe('对局回放', () => {
 
   test('播放中切换速度会重新开始计时', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     await playThree(page);
     await openReplay(page);
 
@@ -202,6 +213,7 @@ test.describe('对局回放', () => {
 
   test('关闭回放后恢复对局区，且对局状态未变', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     await playThree(page);
 
     const before = await page.evaluate(() => {
@@ -233,6 +245,7 @@ test.describe('对局回放', () => {
 
   test('回放中不能落子（棋盘只读）', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     await playThree(page);
     await openReplay(page);
 
@@ -251,6 +264,7 @@ test.describe('对局回放', () => {
 
   test('回放显示该步发生了什么（占领 / 强制 等）', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     await playThree(page);
     await openReplay(page);
 
@@ -263,6 +277,7 @@ test.describe('对局回放', () => {
 
   test('导入存档后也能回放', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     await playThree(page);
 
     const json = await page.evaluate(() => {

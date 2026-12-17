@@ -21,7 +21,6 @@ async function enter(
   name: string,
   spectate: boolean,
 ): Promise<void> {
-  await page.getByTestId('mode-select').selectOption('online');
   await page.waitForTimeout(300);
   await page.getByTestId('join-submit').waitFor({ state: 'visible', timeout: 10_000 });
   await page.getByTestId('join-server').fill(WS);

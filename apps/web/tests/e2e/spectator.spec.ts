@@ -211,23 +211,25 @@ test.describe('观战模式', () => {
 
   test('观战选项在房间界面的加入表单里', async ({ page }) => {
     /*
-     * ⚠️ 语义已变（房间界面独立出来之后）。
+     * 页面一打开就是**加入房间表单**（不再有模式下拉框），
+     * 观战勾选框 `join-spectate` 就在表单里。
      *
-     * 以前观战是顶部工具栏的一个复选框，只在联机模式显示。
-     * 现在联机走**独立的加入房间表单**，观战选项在表单里
-     * （`join-spectate`），顶部工具栏那份属于游戏界面、联机时根本看不到。
-     *
-     * 这个测试守的是：**观战入口在表单里存在且可用**。
+     * 这个测试守两点：
+     *   1. 观战入口存在且可用
+     *   2. 它只对**联机房间**有意义 —— 本地双人 / 人机不需要它，
+     *      所以文案里明确写了「仅联机房间有效」
      */
     await page.goto('/');
+    await page.getByTestId('join-submit').waitFor({ state: 'visible', timeout: 15_000 });
 
-    // 非联机模式：游戏界面，没有加入表单
-    await expect(page.getByTestId('join-spectate')).toHaveCount(0);
+    const spec = page.getByTestId('join-spectate');
+    await expect(spec).toBeVisible();
+    await expect(spec).toBeEnabled();
 
-    // 切联机 → 房间界面 → 表单里的观战勾选框
-    await page.getByTestId('mode-select').selectOption('online');
-    await page.waitForTimeout(500);
-    await expect(page.getByTestId('join-spectate')).toBeVisible();
+    // 文案说明适用范围（避免用户以为本地局也能勾）
+    const label = await spec.locator('xpath=..').textContent();
+    console.log('   观战选项文案: ' + (label ?? '').trim());
+    expect(label, '应说明仅联机有效').toContain('联机');
   });
 
   /**

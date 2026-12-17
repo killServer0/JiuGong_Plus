@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { enterLocalGame } from './enter.js';
 import { passLobby, joinByForm } from './lobby-helpers.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -192,6 +193,11 @@ test.describe('联机对局的动作历史', () => {
     const ctxC = await browser.newContext();
     const pageC = await ctxC.newPage();
     await pageC.goto('/');
+    /*
+     * 离线回放页也要先进房间 —— 回放面板挂在棋盘区，
+     * 停在加入表单时它是隐藏的。
+     */
+    await enterLocalGame(pageC);
 
     const reason = await pageC.evaluate((payload) => {
       const w = window as unknown as {

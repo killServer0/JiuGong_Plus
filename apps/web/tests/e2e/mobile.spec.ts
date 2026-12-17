@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { enterLocalGame } from './enter.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { devices } from '@playwright/test';
@@ -79,6 +80,7 @@ for (const vp of VIEWPORTS) {
 
     test('主界面没有横向溢出', async ({ page }) => {
       await page.goto('/');
+      await enterLocalGame(page);
       const r = await hasHorizontalOverflow(page);
 
       expect(
@@ -90,7 +92,7 @@ for (const vp of VIEWPORTS) {
 
     test('棋盘完整显示在视口内', async ({ page }) => {
       await page.goto('/');
-
+      await enterLocalGame(page);
       const fits = await page.evaluate(() => {
         const board = document.querySelector('.jg-board');
         if (!board) return null;
@@ -112,7 +114,7 @@ for (const vp of VIEWPORTS) {
 
     test('按钮触控目标足够大（≥40px 高）', async ({ page }) => {
       await page.goto('/');
-
+      await enterLocalGame(page);
       const btns = await page.evaluate(() => {
         return Array.from(document.querySelectorAll('.jg-btn'))
           .map((el) => {
@@ -140,7 +142,7 @@ for (const vp of VIEWPORTS) {
 
     test('控件区能换行而不是溢出', async ({ page }) => {
       await page.goto('/');
-
+      await enterLocalGame(page);
       const layout = await page.evaluate(() => {
         const el = document.querySelector('.jg-controls');
         if (!el) return null;
@@ -159,7 +161,7 @@ for (const vp of VIEWPORTS) {
 
     test('输入框字号 ≥16px（避免 iOS 强制放大）', async ({ page }) => {
       await page.goto('/');
-
+      await enterLocalGame(page);
       const inputs = await page.evaluate(() => {
         return Array.from(document.querySelectorAll('input, select')).map((el) => ({
           id: el.getAttribute('data-testid') ?? el.tagName.toLowerCase(),
@@ -176,6 +178,7 @@ for (const vp of VIEWPORTS) {
 
     test('棋子清晰可辨（字号够大）', async ({ page }) => {
       await page.goto('/');
+      await enterLocalGame(page);
       await page.getByTestId('cell-1-1').click();
 
       const size = await page.evaluate(() => {
@@ -191,7 +194,7 @@ for (const vp of VIEWPORTS) {
 
     test('点击落子在小屏上正常工作', async ({ page }) => {
       await page.goto('/');
-
+      await enterLocalGame(page);
       await page.getByTestId('cell-1-1').click();
       const cells = await page.evaluate(() => {
         const w = window as unknown as { __jiugong: { getState: () => { cells: number[] } } };
@@ -215,7 +218,7 @@ test.describe('移动端 · 特殊布局', () => {
 
     test('矮屏下棋盘不超出视口高度太多', async ({ page }) => {
       await page.goto('/');
-
+      await enterLocalGame(page);
       const r = await page.evaluate(() => {
         const board = document.querySelector('.jg-board');
         if (!board) return null;
@@ -234,6 +237,7 @@ test.describe('移动端 · 特殊布局', () => {
 
     test('平板布局正常', async ({ page }) => {
       await page.goto('/');
+      await enterLocalGame(page);
       const r = await hasHorizontalOverflow(page);
       expect(r.overflow).toBe(false);
     });
@@ -254,7 +258,7 @@ test.describe('触屏交互（真实设备模拟）', () => {
 
   test('触屏设备可以正常落子', async ({ page }) => {
     await page.goto('/');
-
+    await enterLocalGame(page);
     // 用 tap 而不是 click（模拟真实触控）
     await page.getByTestId('cell-1-1').tap();
 
@@ -267,7 +271,7 @@ test.describe('触屏交互（真实设备模拟）', () => {
 
   test('触屏上棋盘格子不会被误触放大', async ({ page }) => {
     await page.goto('/');
-
+    await enterLocalGame(page);
     const touchAction = await page.evaluate(() => {
       const cell = document.querySelector('.jg-cell');
       return cell ? getComputedStyle(cell).touchAction : null;
@@ -279,6 +283,7 @@ test.describe('触屏交互（真实设备模拟）', () => {
 
   test('iPhone 12 上截图留档', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     await page.getByTestId('cell-1-1').tap();
     await page.getByTestId('cell-1-2').tap();
 
@@ -290,9 +295,15 @@ test.describe('移动端 · 归档面板', () => {
   test.use({ viewport: { width: 375, height: 667 } });
 
   test('归档面板在手机上不溢出', async ({ page }) => {
-    // 没有服务器也能打开面板（会显示错误提示），验证的是布局
+    /*
+     * 只验证**布局**，不依赖能不能连上归档服务器。
+     *
+     * `server-input` 已经不在页面上（模式/服务器都搬进加入表单了），
+     * 所以这里不再填它 —— 面板拿默认地址去请求，失败也会渲染出「加载失败」，
+     * 布局照样能测。
+     */
     await page.goto('/');
-    await page.getByTestId('server-input').fill('ws://127.0.0.1:1');
+    await enterLocalGame(page);
     await page.getByTestId('archive-open').click();
 
     await expect(page.getByTestId('archive-panel')).toBeVisible();
@@ -307,6 +318,7 @@ test.describe('移动端 · 回放面板', () => {
 
   test('回放面板在手机上不溢出', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     await page.getByTestId('cell-1-1').click();
     await page.getByTestId('cell-1-2').click();
 

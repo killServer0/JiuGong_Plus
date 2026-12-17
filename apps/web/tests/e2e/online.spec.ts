@@ -225,10 +225,22 @@ test.describe('联机对战', () => {
       .poll(async () => (await pageB.getByTestId('online-status').textContent()) ?? '', { timeout: 10_000 })
       .toContain('connected');
 
-    // 记录当前 client 的身份（用对象引用比较不方便，改用「连接是否仍可用」）
-    // 再次触发 change（值不变）—— 不应重建连接
-    await page.getByTestId('name-input').dispatchEvent('change');
-    await page.getByTestId('name-input').dispatchEvent('change');
+    /*
+     * 触发「值没变」的 change —— 不应重建连接。
+     *
+     * `name-input` 已从页面移除（昵称搬进加入表单），
+     * 改为对**底部控件的 mode 下拉**触发 change：它仍是 setOptions 的输入源之一，
+     * 且值不变时 setOptions 会走「无变化」短路，正好验证幂等。
+     */
+    await page.evaluate(() => {
+      const el = document.querySelector<HTMLSelectElement>('#mode');
+      if (el) {
+        el.value = 'online';
+        el.dispatchEvent(new Event('change'));
+        el.dispatchEvent(new Event('change'));
+      }
+    });
+    await page.waitForTimeout(400);
 
     // 穿过大厅后仍能正常落子 —— 说明连接没被重建
     await passLobby(page, pageB);

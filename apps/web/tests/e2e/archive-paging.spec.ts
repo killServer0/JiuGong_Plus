@@ -58,8 +58,14 @@ async function startWith(store: MemoryRoomStore): Promise<void> {
 }
 
 async function openArchive(page: Page): Promise<void> {
-  await page.getByTestId('server-input').fill(wsUrl);
-  await page.getByTestId('archive-open').click();
+  /*
+   * `server-input` 已从页面移除（模式与服务器搬进加入表单）。
+   * 改用 window API 直接指定归档服务器。
+   */
+  await page.evaluate((url) => {
+    const w = window as unknown as { __jiugong: { openArchive: (u?: string) => void } };
+    w.__jiugong.openArchive(url);
+  }, wsUrl);
   await expect(page.getByTestId('archive-panel')).toBeVisible();
 }
 

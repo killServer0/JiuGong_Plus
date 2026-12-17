@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { enterLocalGame } from './enter.js';
 
 /**
  * 棋盘几何断言
@@ -83,6 +84,7 @@ function overlaps(a: Rect, b: Rect): boolean {
 test.describe('棋盘几何', () => {
   test('宫 1 在左下、宫 9 在右上（R1.3）', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     const { subs } = await measure(page);
     const byBoard = new Map(subs.map((s) => [s.board, s]));
 
@@ -97,6 +99,7 @@ test.describe('棋盘几何', () => {
 
   test('宫内格 1 在左下、格 9 在右上（R1.4）', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     const { subs } = await measure(page);
     const board1 = subs.find((s) => s.board === '1')!;
 
@@ -109,6 +112,7 @@ test.describe('棋盘几何', () => {
 
   test('9 个宫铺满棋盘容器，不缩在角落', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     const { board, subs } = await measure(page);
 
     expect(subs.length).toBe(9);
@@ -132,6 +136,7 @@ test.describe('棋盘几何', () => {
 
   test('宫号标签不与任何格子重叠', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     const { subs } = await measure(page);
 
     for (const sub of subs) {
@@ -146,6 +151,7 @@ test.describe('棋盘几何', () => {
 
   test('格子之间不重叠', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     const { subs } = await measure(page);
 
     for (const sub of subs) {
@@ -162,6 +168,7 @@ test.describe('棋盘几何', () => {
 
   test('不同宫的格子不重叠（宫与宫不能互相遮挡）', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     const { subs } = await measure(page);
 
     const all: Array<{ testid: string } & Box> = [];

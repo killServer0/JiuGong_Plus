@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { enterLocalGame } from './enter.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -63,6 +64,7 @@ test.describe('存档直接回放', () => {
   test('打开存档回放：进入回放面板，标题标明是存档', async ({ page }) => {
     const errors = watchConsole(page);
     await page.goto('/');
+    await enterLocalGame(page);
     const json = await makeSave(page);
 
     // 重置到空对局，证明回放不依赖当前对局
@@ -86,6 +88,7 @@ test.describe('存档直接回放', () => {
 
   test('回放存档的每一步与存档内容一致', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     const json = await makeSave(page);
 
     await page.getByTestId('restart').click();
@@ -112,7 +115,7 @@ test.describe('存档直接回放', () => {
 
   test('回放存档**不改动**当前对局（与导入的区别）', async ({ page }) => {
     await page.goto('/');
-
+    await enterLocalGame(page);
     // 先走两步，作为「当前对局」
     await page.getByTestId('cell-1-1').click();
     await page.getByTestId('cell-1-2').click();
@@ -146,6 +149,7 @@ test.describe('存档直接回放', () => {
 
   test('坏存档被拒绝，且不进入回放、不破坏当前对局', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     await page.getByTestId('cell-1-1').click();
     const before = await readState(page);
 
@@ -184,6 +188,7 @@ test.describe('存档直接回放', () => {
 
   test('空存档也能回放（只有开局帧）', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     const emptySave = JSON.stringify({
       version: 1,
       rulesVersion: '1.0',
@@ -204,6 +209,7 @@ test.describe('存档直接回放', () => {
 
   test('回放存档后可以继续回放本局', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     const json = await makeSave(page);
 
     await page.getByTestId('restart').click();
@@ -226,6 +232,7 @@ test.describe('存档直接回放', () => {
 
   test('通过 window API 也能从 JSON 打开回放', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     const json = await makeSave(page);
     await page.getByTestId('restart').click();
 
@@ -243,6 +250,7 @@ test.describe('存档直接回放', () => {
 
   test('window API 传坏 JSON 返回原因而不是抛错', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     const reason = await page.evaluate(() => {
       const w = window as unknown as {
         __jiugong: { openReplayFromJson: (s: string) => string | null };
@@ -256,6 +264,7 @@ test.describe('存档直接回放', () => {
 
   test('回放存档时棋盘只读', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     const json = await makeSave(page);
     await page.getByTestId('restart').click();
 

@@ -44,7 +44,6 @@ test.describe('三界面分离', () => {
     await page.waitForTimeout(700);
 
     // 初始是双人模式 → 游戏界面。先切到联机，才会进房间界面
-    await page.getByTestId('mode-select').selectOption('online');
     await page.waitForTimeout(700);
 
     const scr = await whichScreen(page);
@@ -69,7 +68,6 @@ test.describe('三界面分离', () => {
     for (const p of [p1!, p2!]) {
       await p!.goto(BASE, { waitUntil: 'networkidle', timeout: 60_000 });
       await p!.waitForTimeout(500);
-      await p!.getByTestId('mode-select').selectOption('online');
       await p!.waitForTimeout(500);
     }
 
@@ -132,7 +130,6 @@ test.describe('三界面分离', () => {
     const page = await ctx.newPage();
     await page.goto(BASE, { waitUntil: 'networkidle', timeout: 60_000 });
     await page.waitForTimeout(500);
-    await page.getByTestId('mode-select').selectOption('online');
     await page.waitForTimeout(500);
 
     const room = 'lv-' + Date.now().toString().slice(-5);

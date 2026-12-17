@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { enterLocalGame } from './enter.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { GameServer } from '@jiugong/server';
@@ -66,8 +67,16 @@ function watchConsole(page: Page): string[] {
 
 /** 打开归档面板（需要先填服务器地址） */
 async function openArchive(page: Page): Promise<void> {
-  await page.getByTestId('server-input').fill(wsUrl);
-  await page.getByTestId('archive-open').click();
+  /*
+   * `server-input` 已从页面移除（模式与服务器搬进加入表单）。
+   *
+   * 改用 window API 直接指定归档服务器 —— 这条路径与用户点「历史对局」
+   * 按钮走的是同一个 openArchive()，只是显式传了地址，不必先进房间。
+   */
+  await page.evaluate((url) => {
+    const w = window as unknown as { __jiugong: { openArchive: (u?: string) => void } };
+    w.__jiugong.openArchive(url);
+  }, wsUrl);
   await expect(page.getByTestId('archive-panel')).toBeVisible();
 }
 
@@ -94,7 +103,7 @@ test.describe('归档浏览', () => {
     const page = await ctx.newPage();
     const errors = watchConsole(page);
     await page.goto('/');
-
+    await enterLocalGame(page);
     await openArchive(page);
     await expect(page.getByTestId('archive-list')).toBeVisible();
     await expect(page.getByTestId('archive-item-game-a')).toBeVisible();
@@ -114,7 +123,7 @@ test.describe('归档浏览', () => {
     const ctx = await browser.newContext();
     const page = await ctx.newPage();
     await page.goto('/');
-
+    await enterLocalGame(page);
     await openArchive(page);
     await expect(page.getByTestId('archive-message')).toContainText('还没有历史对局');
 
@@ -130,6 +139,7 @@ test.describe('归档浏览', () => {
     const ctx = await browser.newContext();
     const page = await ctx.newPage();
     await page.goto('/');
+    await enterLocalGame(page);
     await openArchive(page);
 
     const rows = page.locator('[data-testid^="archive-item-"]');
@@ -149,6 +159,7 @@ test.describe('归档浏览', () => {
     const page = await ctx.newPage();
     const errors = watchConsole(page);
     await page.goto('/');
+    await enterLocalGame(page);
     await openArchive(page);
 
     await page.getByTestId('archive-item-game-b').click();
@@ -185,6 +196,7 @@ test.describe('归档浏览', () => {
     const ctx = await browser.newContext();
     const page = await ctx.newPage();
     await page.goto('/');
+    await enterLocalGame(page);
     await openArchive(page);
 
     await page.getByTestId('archive-item-game-c').click();
@@ -207,6 +219,7 @@ test.describe('归档浏览', () => {
     const ctx = await browser.newContext();
     const page = await ctx.newPage();
     await page.goto('/');
+    await enterLocalGame(page);
     await openArchive(page);
 
     await page.getByTestId('archive-close').click();
@@ -217,11 +230,23 @@ test.describe('归档浏览', () => {
     await ctx.close();
   });
 
-  test('未填服务器地址时提示', async ({ page }) => {
+  test('没有可用服务器地址时给出提示', async ({ page }) => {
+    /*
+     * 语义已变：`server-input` 从页面移除后，归档地址依次取
+     *   显式传入 → 上次进房填的 → 默认地址
+     * 所以「空着不填」不再触发提示（会回落到默认）。
+     *
+     * 现在只有**显式传空**才会提示 —— 这也是界面上的真实路径：
+     * 用户没进过任何房间时，归档会用默认地址去请求，失败会显示加载失败。
+     */
     await page.goto('/');
-    // 清空服务器地址
-    await page.getByTestId('server-input').fill('');
-    await page.getByTestId('archive-open').click();
+    await enterLocalGame(page);
+
+    // 显式传空字符串 → 应提示需要服务器地址
+    await page.evaluate(() => {
+      const w = window as unknown as { __jiugong: { openArchive: (u?: string) => void } };
+      w.__jiugong.openArchive('');
+    });
 
     await expect(page.getByTestId('archive-panel')).toHaveCount(0);
     await expect(page.getByTestId('notice')).toContainText('服务器地址');
@@ -238,7 +263,7 @@ test.describe('归档浏览', () => {
     const ctx = await browser.newContext();
     const page = await ctx.newPage();
     await page.goto('/');
-
+    await enterLocalGame(page);
     await openArchive(page);
     await expect(page.getByTestId('archive-message')).toContainText('未启用持久化');
 
@@ -249,10 +274,12 @@ test.describe('归档浏览', () => {
     const ctx = await browser.newContext();
     const page = await ctx.newPage();
     await page.goto('/');
-
+    await enterLocalGame(page);
     // 指向一个不存在的端口
-    await page.getByTestId('server-input').fill('ws://127.0.0.1:1');
-    await page.getByTestId('archive-open').click();
+    await page.evaluate(() => {
+      const w = window as unknown as { __jiugong: { openArchive: (u?: string) => void } };
+      w.__jiugong.openArchive('ws://127.0.0.1:1');
+    });
 
     await expect(page.getByTestId('archive-message')).toContainText('加载失败', {
       timeout: 15_000,

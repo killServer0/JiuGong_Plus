@@ -11,18 +11,7 @@ import type { RoomStage } from '@jiugong/protocol';
  *   - 这样 UI 改动不会影响规则，规则改动不会影响 UI
  */
 
-import {
-  applyAction,
-  awaitingDesignation,
-  createInitialState,
-  exportSave,
-  isOver,
-  parseSave,
-  playableBoards,
-  replay as replayActions,
-  stringifySave,
-  undoActions,
-} from '@jiugong/rules-core';
+import { applyAction, awaitingDesignation, createInitialState, exportSave, isOver, parseSave, playableBoards, replay as replayActions, stringifySave, undoActions, centerHandicap } from '@jiugong/rules-core';
 import type {
   Action,
   BoardIndex,
@@ -684,6 +673,14 @@ export class GameController {
   private seat2Name: string | null = null;
   private spectatorNames: readonly string[] = [];
 
+  /**
+   * AI 是否开局占中心宫的中心格（AI#4 及以上）。
+   *
+   * 与 `reset()` 配合：为 true 时初始局面预置那颗子。
+   * 预置**不算一步**（moveCount 仍 0），所以不影响先后手。
+   */
+  private aiTakesCenter = false;
+
   constructor(root: HTMLElement, options?: Partial<GameOptions>) {
     this.options = {
       mode: options?.mode ?? 'pvp',
@@ -720,9 +717,30 @@ export class GameController {
   }
 
   /** 重开一局 */
-  reset(): void {
+  /**
+   * 重开一局。
+   *
+   * @param handicapOwner 让子归属方。省略时用 `options.aiPlayer`。
+   *
+   * 显式传参是为了修一个坑：猜拳选边会改 `options.aiPlayer`，
+   * 而让子必须跟着「最终的 AI 方」走，不能跟着「上一次的 AI 方」。
+   */
+  reset(handicapOwner?: Player): void {
     this.cancelAi();
-    this.state = createInitialState();
+
+    /*
+     * 初始局面。
+     *
+     * AI#4 及以上要让 AI 天生占有中心宫的中心格 ——
+     * 用 `centerHandicap()` 预置，**不是**「AI 先落一手」：
+     * 后者会让 AI 白得一手先手，而需求是照常猜拳定先后。
+     */
+    const owner = handicapOwner ?? this.options.aiPlayer;
+    this.state =
+      this.options.mode === 'pve' && this.aiTakesCenter
+        ? createInitialState(undefined, centerHandicap(owner))
+        : createInitialState();
+
     this.actionHistory = [];
     this.startedAt = new Date().toISOString();
     this.view.rebuildLog([]);
@@ -988,6 +1006,82 @@ export class GameController {
     this.view.setOnlineStatus('idle');
     this.view.setRoomStage(null);
     this.options.onLobbyChange?.();
+  }
+
+  /**
+   * 进入本地房间（双人 / 人机）。
+   *
+   * 与 `joinRoom()` 的区别：本地房间**没有服务器**，房间状态由
+   * `LocalRoom` 在前端维护。这里只负责把「对局参数」交给棋局引擎：
+   *
+   *   - `local` → pvp，两人交替落子
+   *   - `ai`    → pve，AI 执子方稍后由猜拳选边定
+   *
+   * AI 占中心格时，初始局面要预置那颗子 —— 传 `aiTakesCenter` 给 reset()。
+   */
+  setLocalRoom(opts: {
+    kind: 'local' | 'ai';
+    difficulty: 'easy' | 'normal' | 'hard' | 'expert';
+    aiPlayer: Player;
+    aiTakesCenter: boolean;
+  }): void {
+    // 先断开可能存在的联机连接，避免两套状态并存
+    if (this.online) {
+      this.online.disconnect();
+      this.online = null;
+    }
+    this.onlineStatus = 'idle';
+    this.stage = null;
+    this.seat1Name = null;
+    this.seat2Name = null;
+    this.spectatorNames = [];
+    this.view.setOnlineStatus('idle');
+    this.view.setRoomStage(null);
+
+    this.options = {
+      ...this.options,
+      mode: opts.kind === 'local' ? 'pvp' : 'pve',
+      difficulty: DIFFICULTIES[opts.difficulty],
+      aiPlayer: opts.aiPlayer,
+      serverUrl: undefined,
+      roomId: undefined,
+    };
+
+    // 记下是否要占中心，reset() 会用它构造初始局面
+    this.aiTakesCenter = opts.aiTakesCenter;
+    this.reset();
+  }
+
+  /**
+   * 本地房间进入对局阶段时调用（猜拳结束 / 本地双人点开始）。
+   *
+   * @param firstPlayer 先手方（1 或 2）
+   */
+  startLocalGame(firstPlayer: Player): void {
+    /*
+     * AI 局的执子方就是「后手那一方」以外的位置 —— 由猜拳赢家选边决定：
+     *   - 你选先手  → 你 = 1，AI = 2
+     *   - 你选后手  → AI = 1，你 = 2
+     *
+     * 人类永远是座位 1（房主），所以 AI 的执子方 = firstPlayer === 1 ? 2 : 1。
+     */
+    const aiPlayer: Player = firstPlayer === 1 ? 2 : 1;
+
+    if (this.options.mode === 'pve') {
+      this.options = { ...this.options, aiPlayer };
+    }
+
+    /*
+     * ⚠️ 让子的归属**必须**跟着 AI 的执子方走。
+     *
+     * 踩过的坑：`setLocalRoom` 时 aiPlayer 还是占位值 2，预置给了 2；
+     * 等猜拳选边后 aiPlayer 可能变成 1，`reset()` 就会把中心格预置给 1
+     * —— 等于「你白占中心」，AI#4 的让子反过来帮了你。
+     *
+     * 所以这里显式把 handicap 钉在**当前** aiPlayer 上。
+     */
+    this.reset(aiPlayer);
+    this.maybeTriggerAi();
   }
 
   /** 连接联机服务器 */

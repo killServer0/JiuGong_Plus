@@ -124,12 +124,13 @@ export async function joinByForm(
   name: string,
   spectate = false,
 ): Promise<void> {
-  // 先切到联机模式，界面才会变成「加入房间」表单
-  await page.getByTestId('mode-select').selectOption('online');
-  await page.waitForTimeout(300);
-
-  // 表单出现（切模式后立即渲染）
-  await page.getByTestId('join-submit').waitFor({ state: 'visible', timeout: 10_000 });
+  /*
+   * 现在没有「模式下拉框」了 —— 页面一打开就是加入表单，
+   * 模式由房间号决定（BD / AI#N / 其他=联机）。
+   *
+   * 所以这里只需要等表单出现，不需要先切模式。
+   */
+  await page.getByTestId('join-submit').waitFor({ state: 'visible', timeout: 15_000 });
 
   await page.getByTestId('join-server').fill(serverUrl);
   await page.getByTestId('join-room').fill(roomId);

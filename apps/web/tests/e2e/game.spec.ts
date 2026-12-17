@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { enterLocalGame } from './enter.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -98,7 +99,7 @@ test.describe('九宫 Plus · 浏览器验收', () => {
   test('完整对局流程：首手 → 路由 → 死宫指定 → 终局', async ({ page }) => {
     const errors = watchConsole(page);
     await page.goto('/');
-
+    await enterLocalGame(page);
     // ---- 初始状态 ----
     let state = await readState(page);
     expect(state.status, '开局应为 playing').toBe('playing');
@@ -174,7 +175,7 @@ test.describe('九宫 Plus · 浏览器验收', () => {
   test('死宫重定向：占领者获得指定权，界面能选宫', async ({ page }) => {
     const errors = watchConsole(page);
     await page.goto('/');
-
+    await enterLocalGame(page);
     let sawDeadBoard = false;
     let sawDesignation = false;
     let designationShotTaken = false;

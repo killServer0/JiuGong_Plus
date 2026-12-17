@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { enterLocalGame, enterAiGame } from './enter.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -79,7 +80,7 @@ test.describe('对局存档', () => {
   test('导出 → 重置 → 导入，局面完全还原', async ({ page }) => {
     const errors = watchConsole(page);
     await page.goto('/');
-
+    await enterLocalGame(page);
     await playMoves(page);
     const before = await readState(page);
     const countBefore = await readActionCount(page);
@@ -120,6 +121,7 @@ test.describe('对局存档', () => {
 
   test('导出的 JSON 带格式版本与规则版本', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     await playMoves(page);
 
     const raw = await exportGame(page);
@@ -142,6 +144,7 @@ test.describe('对局存档', () => {
 
   test('空对局也能导出导入', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     const json = await exportGame(page);
     const save = JSON.parse(json) as { actions: unknown[] };
     expect(save.actions.length).toBe(0);
@@ -154,6 +157,7 @@ test.describe('对局存档', () => {
 
   test('坏存档被拒绝，且不破坏当前局面', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     await playMoves(page);
     const before = await readState(page);
 
@@ -196,6 +200,7 @@ test.describe('对局存档', () => {
 
   test('导入后可以继续下棋，且历史能继续累积', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     await playMoves(page);
     const json = await exportGame(page);
 
@@ -217,6 +222,7 @@ test.describe('对局存档', () => {
 
   test('导出按钮会触发下载', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     await playMoves(page);
 
     const downloadPromise = page.waitForEvent('download', { timeout: 10_000 });
@@ -231,6 +237,7 @@ test.describe('对局存档', () => {
 
   test('导入失败时提示条显示错误，且左右局面不变', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     await playMoves(page);
     const before = await readState(page);
 
@@ -252,6 +259,7 @@ test.describe('对局存档', () => {
 
   test('通过文件输入框导入合法存档也能成功', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     await playMoves(page);
     const json = await exportGame(page);
     const before = await readState(page);
@@ -271,9 +279,9 @@ test.describe('对局存档', () => {
   });
 
   test('人机模式下的对局也能导出导入', async ({ page }) => {
+    // 人机 = AI 房间（房间号驱动）。用 enterAiGame 一步到位。
     await page.goto('/');
-    await page.getByTestId('mode-select').selectOption('pve');
-    await page.getByTestId('difficulty-select').selectOption('easy');
+    await enterAiGame(page, 'AI#0', true);
 
     // 玩家先走一手，AI 会自动应手
     await page.getByTestId('cell-1-1').click();

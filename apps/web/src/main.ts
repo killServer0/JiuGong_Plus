@@ -9,10 +9,16 @@ import { ReplayPlayer } from './replay.js';
 import { ArchiveBrowser } from './archive.js';
 import { initPwa } from './pwa.js';
 import { RoomLobby } from './lobby.js';
+import { LocalRoom, LOCAL_PLAYER_ID } from './localRoom.js';
+import { parseRoom } from './roomCode.js';
+import type { ParsedRoom } from './roomCode.js';
 import { parseSave } from '@jiugong/rules-core';
 import type { Action } from '@jiugong/rules-core';
 import { DIFFICULTIES } from '@jiugong/ai';
 import type { Player } from '@jiugong/rules-core';
+
+/** 默认联机服务器地址（控件已不显示，但归档与默认值要用） */
+const DEFAULT_SERVER_URL = 'ws://127.0.0.1:5181';
 
 const app = document.querySelector<HTMLElement>('#app');
 if (!app) throw new Error('找不到 #app 容器');
@@ -180,14 +186,15 @@ replayFileInput.accept = '.json,application/json';
 replayFileInput.style.display = 'none';
 replayFileInput.setAttribute('data-testid', 'replay-file-input');
 
+/*
+ * 控件区只保留**对局内**的操作（悔棋/导出/回放/历史）。
+ *
+ * 模式、AI 难度、服务器地址、房间号、昵称、观战 —— 全部搬进房间界面的
+ * 加入表单，由**房间号**一处输入决定（BD / AI#N / 其他）。
+ *
+ * 保留 DOM 节点（下方代码仍在引用它们做状态同步），只是不挂到页面上。
+ */
 controls.append(
-  modeSelect,
-  aiSideSelect,
-  difficultySelect,
-  serverInput,
-  roomInput,
-  nameInput,
-  spectatorWrap,
   seatBtn,
   restartBtn,
   undoBtn,
@@ -201,18 +208,29 @@ controls.append(
 );
 
 /** 按模式显示/隐藏相关控件 —— 联机模式下没有 AI，隐藏以免误导 */
+/**
+ * 同步控件可见性。
+ *
+ * 现在控件区只剩对局内操作，模式相关的一律在加入表单里，
+ * 这个函数只负责「哪些操作在当前状态下有意义」。
+ */
 function syncControlVisibility(): void {
-  const mode = modeSelect.value;
-  const isPve = mode === 'pve';
-  aiSideSelect.style.display = isPve ? '' : 'none';
-  difficultySelect.style.display = isPve ? '' : 'none';
-  // 联机相关输入框**始终显示** —— 用户要先填参数才能连上，
-  // 若在非联机模式隐藏，就没法先填好再切模式。
-  serverInput.style.display = '';
-  roomInput.style.display = '';
-  nameInput.style.display = '';
-  // 观战只在联机模式有意义
-  spectatorWrap.style.display = mode === 'online' ? '' : 'none';
+  /*
+   * ⚠️ 不能读 controller：这个函数在 controller 创建**之前**就会被调用
+   * （控件区要在页面组装阶段就设好可见性），读它会在 TDZ 里抛错。
+   *
+   * 座位按钮的可见性改由 syncSeatButton() 管 —— 那个函数只在
+   * controller 就绪后才被调用。
+   */
+  seatBtn.style.display = 'none';
+  // 这些节点已不挂在页面上，保持隐藏即可
+  modeSelect.style.display = 'none';
+  aiSideSelect.style.display = 'none';
+  difficultySelect.style.display = 'none';
+  serverInput.style.display = 'none';
+  roomInput.style.display = 'none';
+  nameInput.style.display = 'none';
+  spectatorWrap.style.display = 'none';
 }
 
 syncControlVisibility();
@@ -258,10 +276,18 @@ replayHost.className = 'jg-replay-host';
 replayHost.style.display = 'none';
 screenGame.append(replayHost);
 
+/*
+ * 归档面板挂在 **app 直属**，不挂 screenGame。
+ *
+ * 理由：归档/回放是两个界面都能打开的覆盖层 ——
+ * 房间界面（等人时想翻历史对局）和游戏界面（下完想回看）都要能用。
+ * 挂在 screenGame 里时，房间界面一显示它就被一起藏了
+ * （元素存在、`toBeVisible()` 为 false，是这个 bug 的典型症状）。
+ */
 const archiveHost = document.createElement('div');
 archiveHost.className = 'jg-archive-host';
 archiveHost.style.display = 'none';
-screenGame.append(archiveHost);
+app.append(archiveHost);
 
 /** 大厅实例（回调在下面接线，此时 controller 还没建） */
 let lobby: RoomLobby | null = null;
@@ -306,23 +332,70 @@ lobby = new RoomLobby(lobbyHost, {
     lastJoin.spectate = opts.spectate;
 
     /*
-     * 把表单值写回顶部控件（让游戏界面的工具栏显示同一套参数），
-     * 然后显式加入房间。
+     * 房间号决定一切：BD / AI#N / 其他。
      *
-     * ⚠️ 不要走 `modeSelect.value = 'online'` + `setOptions()`：
-     * setOptions 只负责切模式，联机连接由 joinRoom() 显式发起 ——
-     * 否则「切模式就自动连默认房间」的老行为会回来，表单又看不到。
+     * 这是本作唯一的模式入口 —— 没有模式下拉框。
+     * 一份输入，一个答案，不存在「选联机却填了 BD」这种矛盾。
+     */
+    const info = parseRoom(opts.roomId);
+    if (info.error) {
+      showNotice(info.error, true);
+      syncScreen();
+      return;
+    }
+    parsed = info;
+
+    /* ---------------- 本地（双人 / 人机） ---------------- */
+    if (info.mode === 'local' || info.mode === 'ai') {
+      localRoom = new LocalRoom({
+        kind: info.mode,
+        difficulty: info.difficulty,
+        aiTakesCenter: info.aiTakesCenter,
+      });
+
+      /*
+       * 本地房间不用连服务器，但要告诉 GameController 该用什么模式：
+       *   local → pvp（同一台机器两人交替）
+       *   ai    → pve（AI 执子方由猜拳结果决定，先给默认值）
+       *
+       * AI 占中心格时传 handicap，让初始局面预置那颗子。
+       */
+      controller.setLocalRoom({
+        kind: info.mode,
+        difficulty: info.difficulty ?? 'normal',
+        aiPlayer: 2, // 占位：真正的执子方在猜拳选边后确定
+        aiTakesCenter: info.aiTakesCenter,
+      });
+
+      syncControlVisibility();
+      syncScreen();
+      return;
+    }
+
+    /* ---------------- 联机 ---------------- */
+    localRoom = null;
+
+    /*
+     * 把表单值写回底部控件。
+     *
+     * `readOptions()` 与 `syncScreen()` 都从这些 input 读值 ——
+     * 不回写的话，房间号永远显示默认的 `room1`，
+     * 而实际连的是用户填的那个房间，两边对不上。
      */
     serverInput.value = opts.serverUrl;
     roomInput.value = opts.roomId;
     nameInput.value = opts.name;
     spectatorCheck.checked = opts.spectate;
 
-    // 同步下拉框（不触发 change，避免 setOptions 抢在 joinRoom 前面）
     modeSelect.value = 'online';
     syncControlVisibility();
 
-    const err = controller.joinRoom(opts);
+    const err = controller.joinRoom({
+      serverUrl: opts.serverUrl,
+      roomId: opts.roomId,
+      name: opts.name,
+      spectate: opts.spectate,
+    });
     if (err) {
       showNotice(err, true);
       return;
@@ -330,30 +403,146 @@ lobby = new RoomLobby(lobbyHost, {
     syncScreen();
   },
   onLeave: () => {
-    // 回房间界面（断开连接但不切回 pvp，用户可能想换个房间号再进）
-    controller.disconnectOnline();
-    syncScreen();
-  },
-  onSit: () => controller.getOnlineClient()?.sit(),
-  onStand: () => controller.getOnlineClient()?.stand(),
-  onBackToLocal: () => {
     /*
-     * 回单机：先断开，再切模式。
+     * 离开房间 → 回加入表单。
      *
-     * 顺序不能反 —— 先切 pvp 时 reset() 里已经会断开（我在 view.ts 补的），
-     * 但显式断开一次更稳：即使将来 reset 的行为变了，这里也不会留下半连接状态。
+     * 本地房间与联机都要清：本地不连服务器，但 localRoom 得置空，
+     * 否则 syncScreen 会一直认为「还在房里」。
      */
+    localRoom = null;
+    parsed = null;
     controller.disconnectOnline();
-    modeSelect.value = 'pvp';
-    syncControlVisibility();
-    controller.setOptions(readOptions());
     syncScreen();
   },
-  onReady: (ready) => controller.getOnlineClient()?.setReady(ready),
-  onStart: () => controller.getOnlineClient()?.startGame(),
-  onRps: (hand) => controller.getOnlineClient()?.sendRps(hand),
-  onChooseSide: (side) => controller.getOnlineClient()?.chooseSide(side),
+
+  onSit: () => {
+    // 本地房间座位恒满（两个座位都有人），不该走到这里
+    if (localRoom) return;
+    controller.getOnlineClient()?.sit();
+    syncScreen();
+  },
+
+  onStand: () => {
+    if (localRoom) return;
+    controller.getOnlineClient()?.stand();
+    syncScreen();
+  },
+
+  onBackToLocal: () => {
+    // 「返回单机」= 回加入表单（不再有独立的单机模式）
+    localRoom = null;
+    parsed = null;
+    controller.disconnectOnline();
+    syncScreen();
+  },
+
+  onReady: (ready) => {
+    if (localRoom) {
+      localRoom.setReady(1, ready);
+      syncScreen();
+      return;
+    }
+    controller.getOnlineClient()?.setReady(ready);
+  },
+
+  onStart: () => {
+    /* ---------------- 本地房间 ---------------- */
+    if (localRoom) {
+      const r = localRoom.start();
+      if (!r.ok) {
+        showNotice(r.reason, true);
+        return;
+      }
+
+      if (r.phase === 'playing') {
+        /*
+         * 本地双人：不猜拳，直接开局。
+         * 先后手默认 A（座位 1），由 LocalRoom.start() 定。
+         */
+        controller.startLocalGame(1);
+      }
+      // rps 阶段：只切界面，等猜拳
+      syncScreen();
+      return;
+    }
+
+    /* ---------------- 联机 ---------------- */
+    controller.getOnlineClient()?.startGame();
+  },
+
+  onRps: (hand) => {
+    if (localRoom) {
+      const r = localRoom.submitHand(1, hand);
+      if (!r.ok) {
+        showNotice(r.reason, true);
+        return;
+      }
+
+      /*
+       * 人机局：AI 立刻出拳。
+       *
+       * 用固定序列而不是随机 —— 平局时重来一轮，逻辑简单且可预期。
+       * 抽取基于本局步数，保证同一局重放时 AI 的选择一致。
+       */
+      if (localRoom.phase === 'rps' && localRoom.toStage().rps.seat2 === null) {
+        const aiHand = pickAiHand();
+        localRoom.submitHand(2, aiHand);
+      }
+
+      /*
+       * AI 赢了猜拳 → **它自己选边**。
+       *
+       * 联机时选边是「等对方点按钮」；本地人机局里没有对方，
+       * 不自动选的话界面会停在「等对方选先后手…」永远卡住。
+       *
+       * AI 固定选先手（它赢了这个权利，也符合「赢家想先走」的直觉）。
+       */
+      const st = localRoom.toStage();
+      if (localRoom.phase === 'rps' && st.rps.winner === 2) {
+        localRoom.chooseSide(2, 'first');
+        syncScreen();
+        controller.startLocalGame(localRoom.toStage().firstPlayer ?? 1);
+        return;
+      }
+
+      syncScreen();
+      return;
+    }
+
+    controller.getOnlineClient()?.sendRps(hand);
+  },
+
+  onChooseSide: (side) => {
+    if (localRoom) {
+      const r = localRoom.chooseSide(1, side);
+      if (!r.ok) {
+        showNotice(r.reason, true);
+        return;
+      }
+      const stage = localRoom.toStage();
+      const first = stage.firstPlayer ?? 1;
+      controller.startLocalGame(first);
+      syncScreen();
+      return;
+    }
+
+    controller.getOnlineClient()?.chooseSide(side);
+  },
 });
+
+/**
+ * AI 猜拳出什么。
+ *
+ * 用「按轮次轮换」而不是 Math.random：
+ * 同一局重放时结果一致（确定性），调试时也好复现。
+ */
+let rpsRounds = 0;
+function pickAiHand(): 'rock' | 'scissors' | 'paper' {
+  const seq = ['rock', 'paper', 'scissors'] as const;
+  const h = seq[rpsRounds % seq.length]!;
+  rpsRounds++;
+  return h;
+}
 
 /**
  * 决定当前该显示哪个界面。
@@ -369,16 +558,61 @@ lobby = new RoomLobby(lobbyHost, {
  * 出现「两个界面同时显示」或「都不显示」的空白页。
  * 统一由这一个函数算，其他地方只调它。
  */
-function syncScreen(): void {
-  const online = controller.getMode() === 'online';
+/**
+ * 当前房间。
+ *
+ * 三个来源：
+ *   - 服务器（联机）
+ *   - LocalRoom（本地双人 / 人机）
+ *   - null（还没进房 → 显示加入表单）
+ */
+let parsed: ParsedRoom | null = null;
+let localRoom: LocalRoom | null = null;
 
-  // 非联机 → 直接进游戏
-  if (!online) {
-    showScreen('game');
-    lobby?.setVisible(false);
+/**
+ * 决定当前该显示哪个界面。
+ *
+ * 判定顺序（先到先得）：
+ *
+ *   1. 还没进房           → 房间界面（加入表单）
+ *   2. 房间阶段 ≠ playing → 房间界面（座位 / 猜拳）
+ *   3. 房间阶段 = playing → 游戏界面（棋盘）
+ *
+ * 「进没进房」对三种模式是同一件事：
+ *   本地双人 → localRoom 非空
+ *   人机     → localRoom 非空
+ *   联机     → 有 onlineClient 且收到过 stage
+ */
+function syncScreen(): void {
+  /* ---------- 本地（双人 / 人机）---------- */
+  if (localRoom) {
+    if (localRoom.phase === 'playing') {
+      showScreen('game');
+      lobby?.setVisible(false);
+      return;
+    }
+    showScreen('home');
+    lobby?.setVisible(true);
+    lobby?.render({
+      stage: localRoom.toStage(),
+      connected: true,
+      connStatus: 'connected',
+      // 本地房间座位恒满、没有观战 —— 隐藏身份切换器
+      hasFreeSeat: false,
+      showIdentity: false,
+      // 人机局：AI 赢了猜拳时由它自己选边（本地没有「对方」来点按钮）
+      opponentIsAi: !localRoom.isLocal,
+      role: 'seat1',
+      myId: LOCAL_PLAYER_ID,
+      seat1Name: localRoom.seat1Name,
+      seat2Name: localRoom.seat2Name,
+      spectatorNames: [],
+      roomId: localRoom.isLocal ? 'BD' : (parsed?.raw ?? 'AI'),
+    });
     return;
   }
 
+  /* ---------- 联机 ---------- */
   const client = controller.getOnlineClient();
   const stage = controller.getStage();
   const status = controller.getOnlineStatus();
@@ -596,8 +830,29 @@ function openCurrentGameReplay(): void {
 let archiveBrowser: ArchiveBrowser | null = null;
 
 /** 打开历史对局：需要连上服务器才有归档 */
-function openArchive(): void {
-  const serverUrl = serverInput.value.trim();
+/**
+ * 打开历史对局面板。
+ *
+ * @param overrideUrl 指定归档服务器（测试与「换服务器看归档」用）。
+ *                    省略时用上次进房填的地址，再不行用默认。
+ */
+function openArchive(overrideUrl?: string): void {
+  /*
+   * 归档服务器地址来源：
+   *   1. 联机进房时填的（存在 serverInput 里，即使控件已不显示）
+   *   2. 本地房间 → 用默认地址（归档数据在服务器上，本地局也可能有存档）
+   *
+   * `serverInput` 已从页面上移除（模式与服务器都搬进加入表单），
+   * 但它的 `value` 仍然是「上次填过的服务器」这一状态的载体。
+   */
+  /*
+   * 显式传了 overrideUrl（哪怕是空串）就以它为准 ——
+   * 空串代表「我要验没有地址时的提示」，不能被回落覆盖掉。
+   */
+  const serverUrl =
+    overrideUrl !== undefined
+      ? overrideUrl.trim()
+      : serverInput.value.trim() || DEFAULT_SERVER_URL;
   if (!serverUrl) {
     showNotice('请先填写服务器地址', true);
     return;
@@ -732,7 +987,7 @@ declare global {
       hasFreeSeat: () => boolean;
       sit: () => void;
       stand: () => void;
-      openArchive: () => void;
+      openArchive: (url?: string) => void;
       closeArchive: () => void;
       setSpectator: (on: boolean) => void;
       /* 房间流程（YGOMobile 式） */
@@ -766,16 +1021,57 @@ window.__jiugong = {
   openReplay: () => openCurrentGameReplay(),
   isSpectating: () => controller.isSpectating(),
   getRole: () => controller.getOnlineClient()?.getRole() ?? null,
-  getPhase: () => controller.getPhase(),
-  getStage: () => controller.getStage(),
-  setReady: (v: boolean) => controller.getOnlineClient()?.setReady(v),
-  startGame: () => controller.getOnlineClient()?.startGame(),
-  sendRps: (h: string) => controller.getOnlineClient()?.sendRps(h as never),
-  chooseSide: (s: string) => controller.getOnlineClient()?.chooseSide(s as never),
+  /*
+   * 房间阶段读取要**优先看本地房间**。
+   *
+   * 本地（双人/人机）不走服务器，stage 在 LocalRoom 里；
+   * 只看 controller.getPhase() 会永远拿到 null。
+   */
+  getPhase: () => localRoom?.phase ?? controller.getPhase(),
+  getStage: () => localRoom?.toStage() ?? controller.getStage(),
+  setReady: (v: boolean) => {
+    if (localRoom) {
+      localRoom.setReady(1, v);
+      syncScreen();
+      return;
+    }
+    controller.getOnlineClient()?.setReady(v);
+  },
+  startGame: () => {
+    if (localRoom) {
+      const r = localRoom.start();
+      if (r.ok && r.phase === 'playing') controller.startLocalGame(1);
+      syncScreen();
+      return;
+    }
+    controller.getOnlineClient()?.startGame();
+  },
+  sendRps: (h: string) => {
+    if (localRoom) {
+      localRoom.submitHand(1, h as never);
+      if (localRoom.phase === 'rps' && localRoom.toStage().rps.seat2 === null) {
+        localRoom.submitHand(2, pickAiHand());
+      }
+      syncScreen();
+      return;
+    }
+    controller.getOnlineClient()?.sendRps(h as never);
+  },
+  chooseSide: (s: string) => {
+    if (localRoom) {
+      const r = localRoom.chooseSide(1, s as never);
+      if (r.ok) {
+        controller.startLocalGame(localRoom.toStage().firstPlayer ?? 1);
+      }
+      syncScreen();
+      return;
+    }
+    controller.getOnlineClient()?.chooseSide(s as never);
+  },
   hasFreeSeat: () => controller.getOnlineClient()?.hasFreeSeat() ?? false,
   sit: () => controller.getOnlineClient()?.sit(),
   stand: () => controller.getOnlineClient()?.stand(),
-  openArchive: () => openArchive(),
+  openArchive: (url?: string) => openArchive(url),
   closeArchive: () => closeArchive(),
   setSpectator: (on: boolean) => {
     spectatorCheck.checked = on;

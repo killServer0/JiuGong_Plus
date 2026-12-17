@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { enterLocalGame } from './enter.js';
 
 /**
  * 文字排版测量
@@ -54,6 +55,7 @@ async function measureTexts(page: import('@playwright/test').Page) {
 test.describe('文字排版', () => {
   test('标题与副标题完整显示，不被裁切', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     const m = await measureTexts(page);
 
     expect(m.title, '标题应存在').not.toBeNull();
@@ -75,12 +77,14 @@ test.describe('文字排版', () => {
 
   test('页面不产生横向滚动条', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     const m = await measureTexts(page);
     expect(m.bodyScrollLeft, '页面出现了横向滚动').toBe(0);
   });
 
   test('状态条文字完整显示', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     const m = await measureTexts(page);
     expect(m.status, '状态条应存在').not.toBeNull();
     expect(m.status!.scrollWidth, '状态条文字溢出').toBeLessThanOrEqual(m.status!.clientWidth);
@@ -89,6 +93,7 @@ test.describe('文字排版', () => {
 
   test('标题与副标题不重叠', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     const m = await measureTexts(page);
     const t = m.title!;
     const s = m.subtitle!;
@@ -100,6 +105,7 @@ test.describe('文字排版', () => {
 
   test('状态条在棋盘上方且不与棋盘重叠', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     const status = await page.getByTestId('status').boundingBox();
     const board = await page.getByTestId('board').boundingBox();
     expect(status).not.toBeNull();
@@ -115,6 +121,7 @@ test.describe('文字排版', () => {
 
   test('空态提示只出现一次，且在走子记录之上', async ({ page }) => {
     await page.goto('/');
+    await enterLocalGame(page);
     // 反复 render 不应叠加空态
     await page.evaluate(() => {
       const w = window as unknown as { __jiugong: { getState: () => unknown; reset: () => void } };

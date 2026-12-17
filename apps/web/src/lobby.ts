@@ -44,6 +44,7 @@
  */
 
 import type { RoomStage, RpsHand } from '@jiugong/protocol';
+import { describeRoom, parseRoom } from './roomCode.js';
 import type { RoomRole } from '@jiugong/protocol';
 
 /** 大厅需要的全部输入 */
@@ -53,6 +54,20 @@ export interface LobbyState {
   readonly connected?: boolean;
   /** 是否还有空座（决定「上桌」按钮是否可用） */
   readonly hasFreeSeat?: boolean;
+  /**
+   * 是否显示身份切换器。
+   *
+   * 本地双人 / 人机房间座位恒满、也没有观战概念 ——
+   * 显示一个点不动的切换器只会让人困惑。省略时按 true 处理（联机）。
+   */
+  readonly showIdentity?: boolean;
+  /**
+   * 对手是否由电脑扮演（本地人机局）。
+   *
+   * 用到的地方：AI 赢了猜拳时**它自己选边**（在 main.ts 的 onRps 里自动完成）。
+   * 界面据此不显示「等对方选先后手…」——本地没有「对方」会去点按钮。
+   */
+  readonly opponentIsAi?: boolean;
   /** 连接状态文案（connecting / connected / error…） */
   readonly connStatus?: string;
   /** 表单初值 */
@@ -233,7 +248,27 @@ export class RoomLobby {
     };
 
     const server = field('服务器', 'join-server', s.serverUrl ?? 'ws://127.0.0.1:5181', 'ws://…');
-    const room = field('房间号', 'join-room', s.roomIdInput ?? '', '例如 1234');
+    const room = field('房间号', 'join-room', s.roomIdInput ?? '', 'BD / AI / AI#2 / 任意房间名');
+
+    /*
+     * 房间类型实时提示。
+     *
+     * 房间号决定模式（BD=本地双人、AI#N=人机、其他=联机），
+     * 这个约定必须让用户看得见 —— 否则填了 BD 却以为在等对手。
+     */
+    const roomHint = document.createElement('p');
+    roomHint.className = 'jg-join-roomhint';
+    roomHint.setAttribute('data-testid', 'join-room-hint');
+
+    const refreshHint = (): void => {
+      const info = parseRoom(room.value);
+      roomHint.textContent = describeRoom(info);
+      roomHint.dataset['mode'] = info.error ? 'error' : info.mode;
+    };
+    room.addEventListener('input', refreshHint);
+    refreshHint();
+    wrap.append(roomHint);
+
     const name = field('昵称', 'join-name', s.nameInput ?? '', '你的名字');
 
     // 观战勾选
@@ -244,7 +279,7 @@ export class RoomLobby {
     spec.checked = s.spectate === true;
     spec.setAttribute('data-testid', 'join-spectate');
     const specText = document.createElement('span');
-    specText.textContent = '只想观战（不占座位，也能看）';
+    specText.textContent = '只想观战（仅联机房间有效）';
     specRow.append(spec, specText);
     wrap.append(specRow);
 
@@ -433,7 +468,9 @@ export class RoomLobby {
      *
      * 现在做成两段式开关：当前身份高亮，另一边可点即切换。
      */
-    wrap.append(this.buildIdentitySwitch(s, isPlayer));
+    if (s.showIdentity !== false) {
+      wrap.append(this.buildIdentitySwitch(s, isPlayer));
+    }
 
     const row = document.createElement('div');
     row.className = 'jg-lobby-actions';
@@ -634,6 +671,18 @@ export class RoomLobby {
         row.append(second);
 
         wrap.append(row);
+      } else if (s.opponentIsAi === true) {
+        /*
+         * AI 赢了 → 它自己选边（main.ts 的 onRps 里已自动完成）。
+         *
+         * 这里只显示过渡文案。**不能**显示「等对方选先后手…」——
+         * 本地人机没有对方会去点按钮，那样会永远卡住。
+         */
+        const tip = document.createElement('div');
+        tip.className = 'jg-rps-tip';
+        tip.setAttribute('data-testid', 'rps-ai-choosing');
+        tip.textContent = '电脑赢了，它正在选先后手…';
+        wrap.append(tip);
       } else {
         const wait = document.createElement('div');
         wait.className = 'jg-rps-tip';
