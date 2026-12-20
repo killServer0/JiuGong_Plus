@@ -229,26 +229,105 @@ export async function probe(networkId = DEFAULT_NETWORK_ID) {
  * ------------------------------------------------------------------ */
 
 /**
- * 用管理员权限执行 ZeroTier CLI。
+ * 以**管理员权限**跑一段 PowerShell，把输出取回来。
  *
- * ## 为什么绕一层 PowerShell
+ * ## 为什么必须提权
  *
  * `zerotier-one_x64.exe -q ...` 要读 `authtoken.secret`（管理员专属）。
- * Node 没有「以管理员运行」的 API，可靠做法是 PowerShell 里调
- * `Start-Process -Verb RunAs`（这里用脚本文件 + `-File` 触发提权）。
+ * 非提权时它报：
  *
- * 输出走临时文件 —— 提权进程的 stdout 无法管道回父进程。
+ *     authtoken.secret not found or readable in C:\ProgramData\ZeroTier\One (try again as root)
+ *
+ * ⚠️ 曾经这里直接 `spawn('powershell.exe', ['-File', ps1])` —— 那是**普通权限**，
+ *    参数名却叫 Elevated，实际根本没提权，导致 join 永远失败。
+ *
+ * ## 提权怎么做
+ *
+ * 之前试过 `Start-Process powershell -Verb RunAs -RedirectStandardOutput` ——
+ * 那条路不通（RunAs 与重定向不能同时用）。
+ *
+ * 可用的是**两层脚本**：
+ *   外层（普通权限）→ `Start-Process -Verb RunAs` 拉起内层
+ *   内层（管理员）  → 干活，把输出写进临时文件
+ *   外层            → 等内层结束，读那个文件
+ *
+ * ## 关于 UAC 弹窗
+ *
+ * 系统会弹一次「用户账户控制」，由用户点「是」。
+ * 用户点「否」时 `Start-Process` 抛异常 —— 这里捕获后返回 null，
+ * 由调用方区分「用户拒绝」与「执行失败」。
+ *
+ * @param {string} innerScript PowerShell 脚本内容（在管理员权限下执行）
+ * @param {string} outFile     内层把输出写到这个文件
+ * @returns {Promise<{ ok: boolean, output: string, cancelled?: boolean }>}
+ */
+async function runElevatedPowerShell(innerScript, outFile) {
+  const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const inner = join(tmpdir(), `jiugong-zt-inner-${stamp}.ps1`);
+  const outer = join(tmpdir(), `jiugong-zt-outer-${stamp}.ps1`);
+  const errFile = join(tmpdir(), `jiugong-zt-err-${stamp}.txt`);
+
+  writeFileSync(inner, innerScript, 'utf8');
+
+  /*
+   * 外层：提权启动内层，等它结束。
+   *
+   * `-Verb RunAs` 失败（用户点「否」）时抛异常 —— 捕获后写进 errFile，
+   * 好让调用方知道是「被拒绝」而不是「执行出错」。
+   */
+  const outerScript = [
+    "$ErrorActionPreference = 'Stop'",
+    'try {',
+    `  Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','${inner}' -Verb RunAs -Wait -WindowStyle Hidden`,
+    '} catch {',
+    `  "CANCELLED: $($_.Exception.Message)" | Out-File -FilePath '${errFile}' -Encoding utf8`,
+    '}',
+  ].join('\r\n');
+  writeFileSync(outer, outerScript, 'utf8');
+
+  try {
+    await new Promise((resolve) => {
+      const child = spawn(
+        'powershell.exe',
+        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', outer],
+        { windowsHide: true, stdio: 'ignore' },
+      );
+      child.on('exit', () => resolve());
+      child.on('error', () => resolve());
+    });
+
+    const cancelled = existsSync(errFile);
+    let output = '';
+    if (existsSync(outFile)) {
+      output = readFileSync(outFile, 'utf8');
+    }
+
+    // 清理临时文件
+    for (const f of [inner, outer, outFile, errFile]) {
+      rmSync(f, { force: true });
+    }
+
+    return { ok: !cancelled && output.length > 0, output: output.trim(), cancelled };
+  } catch (e) {
+    for (const f of [inner, outer, outFile, errFile]) {
+      rmSync(f, { force: true });
+    }
+    return { ok: false, output: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/**
+ * 用管理员权限执行 ZeroTier CLI。
  *
  * @param {string[]} args
  * @returns {Promise<string>} CLI 原始输出（失败时为空串）
  */
 export async function runCliElevated(args) {
   const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  const outFile = join(tmpdir(), `jiugong-zt-${stamp}.txt`);
-  const ps1 = join(tmpdir(), `jiugong-zt-${stamp}.ps1`);
+  const outFile = join(tmpdir(), `jiugong-zt-cli-${stamp}.txt`);
 
   const argList = args.map((a) => `'${String(a).replace(/'/g, "''")}'`).join(' ');
-  const script = [
+  const innerScript = [
     "$ErrorActionPreference = 'Continue'",
     'try {',
     `  & '${ZT_EXE}' -q ${argList} 2>&1 | Out-File -FilePath '${outFile}' -Encoding utf8`,
@@ -257,29 +336,8 @@ export async function runCliElevated(args) {
     '}',
   ].join('\r\n');
 
-  writeFileSync(ps1, script, 'utf8');
-
-  try {
-    await new Promise((resolve) => {
-      const child = spawn(
-        'powershell.exe',
-        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1],
-        { windowsHide: true, stdio: 'ignore' },
-      );
-      child.on('exit', () => resolve());
-      child.on('error', () => resolve());
-    });
-
-    if (!existsSync(outFile)) return '';
-    const text = readFileSync(outFile, 'utf8');
-    rmSync(outFile, { force: true });
-    rmSync(ps1, { force: true });
-    return text;
-  } catch {
-    rmSync(outFile, { force: true });
-    rmSync(ps1, { force: true });
-    return '';
-  }
+  const r = await runElevatedPowerShell(innerScript, outFile);
+  return r.output;
 }
 
 /**
@@ -306,27 +364,40 @@ export async function installZeroTier(msiPath) {
     return { ok: false, output: `安装包不存在：${msiPath}` };
   }
 
-  try {
-    await new Promise((resolve) => {
-      const child = spawn(
-        'msiexec.exe',
-        ['/i', msiPath, '/qn', '/norestart'],
-        { windowsHide: true, stdio: 'ignore', shell: false },
-      );
-      child.on('exit', () => resolve());
-      child.on('error', () => resolve());
-    });
+  /*
+   * ⚠️ 必须**提权**安装。
+   *
+   * 曾经这里直接 `spawn('msiexec.exe', ['/i', msiPath, '/qn', ...])` —— 普通权限。
+   * 实测 msiexec 在非管理员下 /qn 安装返回 **1603**（致命错误），
+   * 装不上任何东西。
+   *
+   * 现在走与 CLI 相同的提权通道：内层脚本里调 msiexec /i /qn，
+   * 把退出码写到文件里，外层读回来判断。
+   */
+  const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const outFile = join(tmpdir(), `jiugong-zt-install-${stamp}.txt`);
 
-    // 安装完服务需要一点时间起来
-    await new Promise((r) => setTimeout(r, 3_000));
+  const innerScript = [
+    "$ErrorActionPreference = 'Continue'",
+    `$p = Start-Process -FilePath 'msiexec.exe' -ArgumentList '/i','${msiPath}','/qn','/norestart' -Wait -PassThru -WindowStyle Hidden`,
+    `"EXITCODE=$($p.ExitCode)" | Out-File -FilePath '${outFile}' -Encoding utf8`,
+  ].join('\r\n');
 
-    return {
-      ok: isInstalled(),
-      output: isInstalled() ? '安装完成' : '安装未生效（可能被取消）',
-    };
-  } catch (e) {
-    return { ok: false, output: e instanceof Error ? e.message : String(e) };
+  const r = await runElevatedPowerShell(innerScript, outFile);
+
+  if (r.cancelled) {
+    return { ok: false, output: '用户取消了安装（UAC 被拒绝）' };
   }
+
+  // 等安装完服务起来
+  await new Promise((res) => setTimeout(res, 3_000));
+
+  if (!isInstalled()) {
+    const code = /EXITCODE=(\d+)/.exec(r.output)?.[1] ?? '未知';
+    return { ok: false, output: `安装未生效（msiexec 退出码 ${code}）` };
+  }
+
+  return { ok: true, output: '安装完成' };
 }
 
 /* ------------------------------------------------------------------ *
@@ -349,26 +420,42 @@ export async function ensureZeroTier(opts) {
   const timeoutMs = opts.timeoutMs ?? AUTH_TIMEOUT_MS;
   const log = opts.onProgress;
 
-  let state = await probe(networkId);
+  /*
+   * 依赖注入。
+   *
+   * 五个分支里「未安装」「未授权」这两条在本机走不到
+   * （本机已装且已授权），所以单测要能替换掉它们。
+   *
+   * 默认用真实实现；传了 deps 就用传的 —— 这样生产路径完全不变，
+   * 同时状态机可以被完整测试。
+   */
+  const deps = opts.deps ?? {};
+  const probeFn = deps.probe ?? probe;
+  const installFn = deps.installZeroTier ?? installZeroTier;
+  const joinFn = deps.joinNetwork ?? joinNetwork;
+  const sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const pollInterval = opts.pollIntervalMs ?? AUTH_POLL_INTERVAL_MS;
+
+  let state = await probeFn(networkId);
 
   /* ---------- 1. 没装 → 装 ---------- */
   if (state.status === 'not-installed') {
     log('未安装 ZeroTier，正在静默安装（会弹一次权限确认）…');
-    const r = await installZeroTier(opts.msiPath);
+    const r = await installFn(opts.msiPath);
     if (!r.ok) {
       log(`安装失败：${r.output}`);
       return null;
     }
     log('ZeroTier 安装完成');
-    state = await probe(networkId);
+    state = await probeFn(networkId);
   }
 
   /* ---------- 2. 服务没跑 → 等一会儿 ---------- */
   if (state.status === 'service-stopped') {
     log('等待 ZeroTier 服务启动…');
     for (let i = 0; i < 10; i++) {
-      await new Promise((r) => setTimeout(r, 1_000));
-      state = await probe(networkId);
+      await sleep(1_000);
+      state = await probeFn(networkId);
       if (state.status !== 'service-stopped') break;
     }
     if (state.status === 'service-stopped') {
@@ -380,13 +467,13 @@ export async function ensureZeroTier(opts) {
   /* ---------- 3. 没加入 → join ---------- */
   if (state.status === 'not-joined') {
     log(`正在申请加入网络 ${networkId}（会弹一次权限确认）…`);
-    const j = await joinNetwork(networkId);
+    const j = await joinFn(networkId);
     if (!j.ok) {
       log(`加入失败：${j.output || '未知原因'}`);
       return null;
     }
     log('已提交加入申请');
-    state = await probe(networkId);
+    state = await probeFn(networkId);
   }
 
   /* ---------- 4. 等授权 ---------- */
@@ -408,8 +495,8 @@ export async function ensureZeroTier(opts) {
     const deadline = Date.now() + timeoutMs;
     let lastMsg = '';
     while (Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, AUTH_POLL_INTERVAL_MS));
-      const s = await probe(networkId);
+      await sleep(pollInterval);
+      const s = await probeFn(networkId);
       if (s.status === 'ready' && s.ip) {
         log('');
         log(`  授权通过！已连上 ZeroTier：${s.ip}`);
